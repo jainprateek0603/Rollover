@@ -110,3 +110,41 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python3 tools/kbgen.py -o "$RUNNER_TEMP/time-symbols.toml"
       - run: diff -u data/time-symbols.toml "$RUNNER_TEMP/time-symbols.toml"
+
+  perf:
+    # docs/PLAN.md M1: a 10,000-file synthetic tree (2,000 ELF objects) in under 10 s on
+    # 4 cores. GitHub's ubuntu-24.04 runners for public repositories have 4 CPUs.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --release --locked -p rollover-cli
+      - run: cargo run --release --locked -p rollover-analysis --example synth-tree -- "$RUNNER_TEMP/tree"
+      - name: Scan the tree with 4 jobs, fail above 10 s
+        run: |
+          nproc
+          start=$(date +%s%N)
+          ./target/release/rollover scan "$RUNNER_TEMP/tree" --jobs 4 --format json --fail-on never > /dev/null
+          ms=$(( ($(date +%s%N) - start) / 1000000 ))
+          echo "scan took ${ms} ms"
+          test "$ms" -lt 10000
+
+  fuzz:
+    # Smoke run of each cargo-fuzz target; the hour-long runs are done before releases
+    # (docs/STATUS.md records the last ones).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: nightly
+      - run: cargo install cargo-fuzz@0.13.2 --locked
+      - name: Run each target for 60 s
+        working-directory: fuzz
+        run: |
+          for t in elf_facts dynamic_segment saferoot_resolver; do
+            cargo fuzz run -O "$t" -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10
+          done

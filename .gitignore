@@ -4,6 +4,7 @@
 /corpus/toolchains/
 /fuzz/artifacts/
 /fuzz/corpus/
+/fuzz/target/
 *.swp
 .DS_Store
 __pycache__/

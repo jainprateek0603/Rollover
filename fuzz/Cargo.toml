@@ -1,0 +1,39 @@
+[package]
+name = "rollover-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+rollover-elf = { path = "../crates/rollover-elf" }
+rollover-fs = { path = "../crates/rollover-fs" }
+
+# Kept out of the main workspace: the targets need nightly Rust and libFuzzer.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "elf_facts"
+path = "fuzz_targets/elf_facts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dynamic_segment"
+path = "fuzz_targets/dynamic_segment.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "saferoot_resolver"
+path = "fuzz_targets/saferoot_resolver.rs"
+test = false
+doc = false
+bench = false
