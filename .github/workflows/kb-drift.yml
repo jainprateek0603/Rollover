@@ -1,0 +1,26 @@
+name: KB drift
+
+# Weekly: re-run tools/kbgen.py and fail if data/time-symbols.toml no longer matches
+# (upstream mirror changed, generator changed, or the file was edited by hand).
+# To see whether newer C library releases add time64 symbols, run kbgen.py locally with
+# newer --glibc-ref / --musl-ref values and review the diff (PLAN.md risk R3).
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kbgen:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 tools/kbgen.py -o "$RUNNER_TEMP/time-symbols.toml"
+      - name: Compare with committed KB
+        run: |
+          if ! diff -u data/time-symbols.toml "$RUNNER_TEMP/time-symbols.toml"; then
+            echo "::error file=data/time-symbols.toml::tools/kbgen.py output differs from the committed knowledge base"
+            exit 1
+          fi
