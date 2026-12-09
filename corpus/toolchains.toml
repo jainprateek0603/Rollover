@@ -1,0 +1,190 @@
+# Cross toolchains for the Tier 1 corpus (docs/PLAN.md, "Validation corpus").
+#
+# kind = "apt"      Ubuntu packages; apt verifies them against the signed archive.
+#                   Package versions are pinned below and checked by build.py.
+# kind = "tarball"  Prebuilt toolchain archive, downloaded by fetch-toolchains.py and
+#                   checked against `sha256` before extraction. An entry with an empty
+#                   `sha256` is not downloaded. `fetch-toolchains.py --pin NAME` reads the
+#                   publisher's .sha256 file (which also proves the URL exists) and writes
+#                   it here for review; `verified` is then set by hand after a build.
+#
+# Facts used by gen-expected.py:
+#   abi                 id from data/abi.toml
+#   libc, libc_version  C library and version; build.py checks them where the headers
+#                       expose them (glibc, uClibc-ng)
+#   default_time_bits   width of time_t without extra flags (32 or 64); build.py checks it
+#   uclibc_time64       uClibc-ng only: UCLIBC_USE_TIME64 state; build.py checks it
+#   static, static_pie  whether the toolchain can link these
+#   cxx                 whether a C++ compiler is available
+#
+# Bootlin entries (https://toolchains.bootlin.com) follow the published naming scheme
+# <arch>--<libc>--<variant>-<release>.tar.xz, but their URLs and checksums have NOT been
+# confirmed yet (`verified = false`, empty `sha256`): the host was not reachable from the
+# environment where this file was written. Their libc facts are left empty until then.
+
+[[toolchain]]
+name = "ubuntu-armhf-glibc"
+kind = "apt"
+packages = { "gcc-arm-linux-gnueabihf" = "4:13.2.0-7ubuntu1", "g++-arm-linux-gnueabihf" = "4:13.2.0-7ubuntu1", "libc6-dev-armhf-cross" = "2.39-0ubuntu8cross1" }
+prefix = "arm-linux-gnueabihf-"
+abi = "arm"
+libc = "glibc"
+libc_version = "2.39"
+default_time_bits = 64      # Ubuntu 24.04 armhf GCC predefines _TIME_BITS=64
+static = true
+static_pie = false          # no rcrt1.o in libc6-dev-armhf-cross
+cxx = true
+verified = true
+
+[[toolchain]]
+name = "ubuntu-i686-glibc"
+kind = "apt"
+packages = { "gcc-i686-linux-gnu" = "4:13.2.0-7ubuntu1", "g++-i686-linux-gnu" = "4:13.2.0-7ubuntu1", "libc6-dev-i386-cross" = "2.39-0ubuntu8cross1" }
+prefix = "i686-linux-gnu-"
+abi = "i386"
+libc = "glibc"
+libc_version = "2.39"
+default_time_bits = 32
+static = true
+static_pie = true
+cxx = true
+verified = true
+
+[[toolchain]]
+name = "ubuntu-x86_64-glibc"
+kind = "apt"
+packages = { "gcc" = "4:13.2.0-7ubuntu1", "g++" = "4:13.2.0-7ubuntu1" }
+prefix = ""
+abi = "x86_64"
+libc = "glibc"
+libc_version = "2.39"
+default_time_bits = 64
+static = true
+static_pie = true
+cxx = true
+verified = true
+
+[[toolchain]]
+name = "ubuntu-x86_64-musl"
+kind = "apt"
+packages = { "musl-tools" = "1.2.4-2", "musl-dev" = "1.2.4-2" }
+prefix = ""
+cc = "musl-gcc"
+abi = "x86_64"
+libc = "musl"
+libc_version = "1.2.4"
+default_time_bits = 64
+static = true
+static_pie = true
+cxx = false                 # musl-gcc wraps the C compiler only
+verified = true
+
+# ---- Bootlin (unverified, see header) ----------------------------------------------
+
+[[toolchain]]
+name = "bootlin-armv7-eabihf-glibc"
+kind = "tarball"
+url = "https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/armv7-eabihf--glibc--stable-2024.05-1.tar.xz"
+sha256 = ""
+abi = "arm"
+libc = "glibc"
+verified = false
+
+[[toolchain]]
+name = "bootlin-armv7-eabihf-musl"
+kind = "tarball"
+url = "https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/armv7-eabihf--musl--stable-2024.05-1.tar.xz"
+sha256 = ""
+abi = "arm"
+libc = "musl"
+verified = false
+
+[[toolchain]]
+name = "bootlin-armv7-eabihf-uclibc"
+kind = "tarball"
+url = "https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/armv7-eabihf--uclibc--stable-2024.05-1.tar.xz"
+sha256 = ""
+abi = "arm"
+libc = "uclibc-ng"
+verified = false
+
+[[toolchain]]
+name = "bootlin-armv5-eabi-glibc"
+kind = "tarball"
+url = "https://toolchains.bootlin.com/downloads/releases/toolchains/armv5-eabi/tarballs/armv5-eabi--glibc--stable-2024.05-1.tar.xz"
+sha256 = ""
+abi = "arm"
+libc = "glibc"
+verified = false
+
+[[toolchain]]
+name = "bootlin-aarch64-glibc"
+kind = "tarball"
+url = "https://toolchains.bootlin.com/downloads/releases/toolchains/aarch64/tarballs/aarch64--glibc--stable-2024.05-1.tar.xz"
+sha256 = ""
+abi = "aarch64"
+libc = "glibc"
+verified = false
+
+[[toolchain]]
+name = "bootlin-x86-i686-musl"
+kind = "tarball"
+url = "https://toolchains.bootlin.com/downloads/releases/toolchains/x86-i686/tarballs/x86-i686--musl--stable-2024.05-1.tar.xz"
+sha256 = ""
+abi = "i386"
+libc = "musl"
+verified = false
+
+[[toolchain]]
+name = "bootlin-mips32el-uclibc"
+kind = "tarball"
+url = "https://toolchains.bootlin.com/downloads/releases/toolchains/mips32el/tarballs/mips32el--uclibc--stable-2024.05-1.tar.xz"
+sha256 = ""
+abi = "mips-o32"
+libc = "uclibc-ng"
+verified = false
+
+[[toolchain]]
+name = "bootlin-mips32-glibc"
+kind = "tarball"
+url = "https://toolchains.bootlin.com/downloads/releases/toolchains/mips32/tarballs/mips32--glibc--stable-2024.05-1.tar.xz"
+sha256 = ""
+abi = "mips-o32"
+libc = "glibc"
+verified = false
+
+[[toolchain]]
+name = "bootlin-mips64-n32-glibc"
+kind = "tarball"
+url = "https://toolchains.bootlin.com/downloads/releases/toolchains/mips64-n32/tarballs/mips64-n32--glibc--stable-2024.05-1.tar.xz"
+sha256 = ""
+abi = "mips-n32"
+libc = "glibc"
+verified = false
+
+[[toolchain]]
+name = "bootlin-powerpc-e500mc-glibc"
+kind = "tarball"
+url = "https://toolchains.bootlin.com/downloads/releases/toolchains/powerpc-e500mc/tarballs/powerpc-e500mc--glibc--stable-2024.05-1.tar.xz"
+sha256 = ""
+abi = "ppc32"
+libc = "glibc"
+verified = false
+
+[[toolchain]]
+name = "bootlin-riscv32-ilp32d-glibc"
+kind = "tarball"
+url = "https://toolchains.bootlin.com/downloads/releases/toolchains/riscv32-ilp32d/tarballs/riscv32-ilp32d--glibc--bleeding-edge-2024.05-1.tar.xz"
+sha256 = ""
+abi = "riscv32"
+libc = "glibc"
+verified = false
+
+[[toolchain]]
+name = "bootlin-riscv64-lp64d-glibc"
+kind = "tarball"
+url = "https://toolchains.bootlin.com/downloads/releases/toolchains/riscv64-lp64d/tarballs/riscv64-lp64d--glibc--stable-2024.05-1.tar.xz"
+sha256 = ""
+abi = "riscv64"
+libc = "glibc"
+verified = false
