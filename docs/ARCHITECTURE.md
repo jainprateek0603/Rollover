@@ -1,6 +1,8 @@
 # Rollover architecture
 
-Status: design, pre-implementation. Facts referenced here are verified in
+Status: v0.1 (milestone M1) implements the static core: sections 5-11 for root file
+system directories and single ELF files, without the linking model of 8.5 (v0.2) and the
+v2/v3 parts. Section 8.9 lists how v0.1 settles details this design leaves open. Facts referenced here are verified in
 [RESEARCH.md](RESEARCH.md); the reasons behind major choices are in
 [IDEA-REVIEW.md](IDEA-REVIEW.md) and section 15.
 
@@ -206,8 +208,9 @@ ends the ABI question for every C library. Otherwise the per-libc mode applies:
 3. Version and time64 capability:
    - glibc: highest `GLIBC_2.x` definition; time64 entry points exist iff >= 2.34.
    - musl: exports `__clock_gettime64` etc. iff >= 1.2.0 on redirecting ABIs.
-   - uClibc-ng: version from the library file name (`libuClibc-<ver>.so`, to be confirmed on
-     the corpus) or strings; < 1.0.46 means time32. For >= 1.0.46 the build switch decides:
+   - uClibc-ng: version from the library file name (`libuClibc-<ver>.so`, which `libc.so.0`
+     links to; confirmed on the corpus for 1.0.43 and 1.0.50) or the banner string
+     `uClibc-ng release ... version <ver>.`; < 1.0.46 means time32. For >= 1.0.46 the build switch decides:
      dynamic probe (v2) > `clock_gettime` syscall-number scan of `libc.so` (v3) > build-system
      hints (Buildroot enables it with headers >= 5.1) > `unknown`.
 4. Several libraries (vendor `/opt` trees, Android vendor partitions) are modelled as
@@ -283,6 +286,31 @@ legacy wrappers return `EOVERFLOW`; older libraries pass the kernel's truncated 
 - **Low**: heuristics (strings, constants, baselines).
 - Object status: `at-risk` (any High/Medium-risk finding with confidence >= Medium),
   `review` (only Low findings or low confidence), `no-issue-found`, `not-analysable`.
+
+### 8.9 How v0.1 settles open details
+- **C library instances**: one per (C library, ABI) found among the library files; when
+  several exist the one in a standard directory (`lib/`, `usr/lib/`, `lib32/`, `lib64/`,
+  `system/lib/`) is chosen and the others are listed as evidence. Loader search rules
+  (8.5) arrive in v0.2.
+- **glibc imports**: only imports with a `GLIBC_*` version count; an object without any
+  versioned import has all its imports counted.
+- **Static binaries** are `Unknown(StaticNoImports)` even on `always64` ABIs (PLAN M1:
+  never `no-issue-found` without evidence).
+- **uClibc-ng and Bionic** have no renamed symbols; their imports are categorised by the
+  plain POSIX name, and `abi-only` names (`ioctl`, `fcntl`, ...) do not count, because
+  they are time-related only through glibc's redirects. Bionic objects get RO-ABI-008
+  instead of RO-ABI-001..005; uClibc-ng objects RO-ABI-009.
+- **Kernel modules, relocatable objects and core files** are `Unknown(NotUserland)` with
+  RO-META-001.
+- **Status**: `at-risk` if a finding has High or Medium risk with High or Medium
+  confidence; otherwise `review` if a finding has at least Low risk; otherwise
+  `not-analysable` if the time ABI is unknown; otherwise `no-issue-found`. Info findings
+  do not change the status.
+- **Command line**: v0.1 offers `--format text|json`; `--rootfs`, `--config`, HTML and
+  SARIF arrive with v0.2 and v0.3.
+- **musl version**: reported as unknown; time64 capability comes from the
+  `__clock_gettime64` export. On ABIs where a C library has only 64-bit `time_t`, the
+  instance counts as time64-capable.
 
 ## 9. Knowledge base
 
@@ -403,7 +431,7 @@ Results attach to the matching findings as `Dynamic` evidence.
 | # | Decision | Status | Why / alternatives |
 |---|---|---|---|
 | D1 | Rust for all analysis code | accepted | memory safety on hostile input, single binary, speed; Python only for maintainer tools |
-| D2 | ELF parsing with `goblin`, wrapped behind `rollover-elf` | accepted | `goblin` derives `.dynsym` from `PT_DYNAMIC` + hash tables, so `sstrip`ed files work; its version parsing needs section headers, so Rollover adds a `DT_VERSYM`/`DT_VERNEED` reader. `object` was considered (zero-copy, robust) but is section-based. Fuzzing and per-file panic isolation either way. |
+| D2 | ELF parsing with `goblin`, wrapped behind `rollover-elf` | accepted | `goblin` parses the ELF, program and section headers. Its version parsing needs section headers, so Rollover reads the dynamic segment, dynamic symbols and `DT_VERSYM`/`DT_VERNEED`/`DT_VERDEF` itself from `PT_DYNAMIC` and `PT_LOAD`; `sstrip`ed files give the same facts. The symbol count comes from `DT_HASH`, `DT_GNU_HASH` (only when it hashes a symbol: it covers defined symbols only), `.dynsym` or the table layout. `object` was considered (zero-copy, robust) but is section-based. Fuzzing and per-file panic isolation either way. |
 | D3 | Knowledge as generated/curated TOML embedded in the binary | accepted | reviewable diffs, provenance, updates without code changes |
 | D4 | No "safe" verdict; risk x confidence x evidence | accepted | static analysis cannot prove absence |
 | D5 | Static analysis never executes code | accepted | safety; execution only via `confirm` in a sandbox |

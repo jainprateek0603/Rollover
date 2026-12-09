@@ -71,6 +71,9 @@ era 1 start 2,085,978,496 (`0x7C558180`); GPS epoch 1980-01-06 = Unix 315,964,80
   microblaze, m68k) `_REDIR_TIME64` is set and headers use `__REDIR` to point the old names
   at new ones: 63 redirects in musl 1.2.6, e.g. `time` -> `__time64`, `gettimeofday` ->
   `__gettimeofday_time64`, `stat` -> `__stat_time64`, and also `dlsym` -> `__dlsym_time64`.
+  The `dlsym` redirect in `<dlfcn.h>` depends on `_REDIR_TIME64`, which `<dlfcn.h>` does
+  not define itself: a file that includes `<dlfcn.h>` before any header that pulls in
+  `<bits/alltypes.h>` imports the legacy `dlsym` (seen with musl 1.2.5 on armv7 and i686).
   riscv32 and x32 never had a 32-bit `time_t` in musl and have no redirects.
 - The old names remain in `libc.so` as 32-bit compat shims, so a binary that imports `time`
   on 32-bit musl was linked against musl < 1.2 headers and is affected.
@@ -111,7 +114,11 @@ era 1 start 2,085,978,496 (`0x7C558180`); GPS epoch 1980-01-06 = Unix 315,964,80
   (uClibc / uClibc-ng), `__libc_init` (Bionic).
 - Version tags: glibc imports carry `GLIBC_2.x`; the largest `GLIBC_2.x` definition in
   `libc.so.6` bounds the library version from below.
-- musl and uClibc-ng version strings in the binary: **unverified**, research item.
+- Version strings inside the C library, checked on Bootlin toolchain builds (2026-12-09):
+  uClibc-ng 1.0.43 and 1.0.50 name the library `libuClibc-<version>.so` (`libc.so.0`
+  links to it) and embed `uClibc-ng release release version <version>.`; musl 1.1.24 and
+  1.2.5 `libc.so` contain the version as a separate string (`1.1.24`, `1.2.5`) and
+  `musl libc (<arch>)`. Static binaries: still a research item.
 
 ## 3. Architectures: ELF class is not `time_t` width
 
@@ -252,7 +259,8 @@ libraries, linking, kernel, file systems and runtimes. Session at FOSDEM 2026:
   (`python/unblob/extractor.py`).
 
 ## 12. Open research items
-1. musl and uClibc-ng version strings inside `libc.so` and static binaries.
+1. musl and uClibc-ng version strings in static binaries (in `libc.so`: answered in
+   section 2.5).
 2. Reliable detection of `UCLIBC_USE_TIME64` from a built `libc.so` (syscall numbers used by
    `clock_gettime`, structure sizes) - needed for uClibc-ng rootfs verdicts.
 3. QEMU user mode: confirm that guest `clock_gettime`/`gettimeofday`/`time` are served
