@@ -22,6 +22,9 @@ pub struct SynthElf {
     pub interp: Option<Vec<u8>>,
     pub needed: Vec<Vec<u8>>,
     pub soname: Option<Vec<u8>>,
+    /// `DT_RPATH` and `DT_RUNPATH` strings (colon-separated lists), if any.
+    pub rpath: Option<Vec<u8>>,
+    pub runpath: Option<Vec<u8>>,
     /// Undefined symbols with an optional (version, file) requirement.
     pub imports: Vec<SynthImport>,
     /// Defined symbols with an optional version definition.
@@ -53,6 +56,8 @@ impl Default for SynthElf {
             interp: Some(b"/lib/ld-linux-armhf.so.3".to_vec()),
             needed: vec![b"libc.so.6".to_vec()],
             soname: None,
+            rpath: None,
+            runpath: None,
             imports: Vec::new(),
             exports: Vec::new(),
             flags_1: 0x0800_0000,
@@ -150,6 +155,8 @@ impl SynthElf {
         let mut strtab = StrTab(vec![0]);
         let needed: Vec<u32> = self.needed.iter().map(|n| strtab.add(n)).collect();
         let soname = self.soname.as_ref().map(|s| strtab.add(s));
+        let rpath = self.rpath.as_ref().map(|s| strtab.add(s));
+        let runpath = self.runpath.as_ref().map(|s| strtab.add(s));
         // Version indices: 1 = base/global, then definitions, then requirements.
         let mut def_idx: BTreeMap<Vec<u8>, u16> = BTreeMap::new();
         for (_, v) in &self.exports {
@@ -319,6 +326,12 @@ impl SynthElf {
         let mut tags: Vec<(u64, u64)> = needed.iter().map(|&n| (1, u64::from(n))).collect();
         if let Some(s) = soname {
             tags.push((14, u64::from(s)));
+        }
+        if let Some(s) = rpath {
+            tags.push((15, u64::from(s)));
+        }
+        if let Some(s) = runpath {
+            tags.push((29, u64::from(s)));
         }
         tags.push((
             if self.gnu_hash { 0x6fff_fef5 } else { 4 },

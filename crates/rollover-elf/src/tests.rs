@@ -122,6 +122,22 @@ fn shared_library_with_version_definitions() {
 }
 
 #[test]
+fn rpath_and_runpath_are_split_at_colons() {
+    let e = SynthElf {
+        rpath: Some(b"$ORIGIN/../lib:/opt/x".to_vec()),
+        runpath: Some(b"/usr/local/lib".to_vec()),
+        sections: false,
+        ..SynthElf::default()
+    };
+    let f = parse(&e.build(), &opts()).unwrap();
+    assert_eq!(
+        f.rpath,
+        vec![ByteStr::from("$ORIGIN/../lib"), ByteStr::from("/opt/x")]
+    );
+    assert_eq!(f.runpath, vec![ByteStr::from("/usr/local/lib")]);
+}
+
+#[test]
 fn static_and_static_pie_linkage() {
     let stat = SynthElf {
         e_type: 2,
