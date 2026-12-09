@@ -325,7 +325,7 @@ legacy wrappers return `EOVERFLOW`; older libraries pass the kernel's truncated 
   - glibc (and objects whose C library is unknown): if the requesting object has no
     `DT_RUNPATH`, the `DT_RPATH` of the requesting object and of each object up the
     loading chain that has no `DT_RUNPATH`; then `DT_RUNPATH` of the requesting object;
-    `/etc/ld.so.conf` with `include` globs (relative includes are relative to the
+    `/etc/ld.so.conf` with `include` globs (relative includes are relative to the directory of the
     including file); then multiarch directories (`lib/*-linux-*`, `usr/lib/*-linux-*`),
     `lib64` and `usr/lib64` on 64-bit ABIs, `lib`, `usr/lib`.
   - uClibc-ng: `DT_RPATH` of the requesting object (without `DT_RUNPATH`), `DT_RUNPATH`,
