@@ -1,0 +1,1389 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Report",
+  "type": "object",
+  "properties": {
+    "findings": {
+      "description": "Findings about the input as a whole (C library, kernel, baseline, limitations).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      }
+    },
+    "input": {
+      "$ref": "#/$defs/InputInfo"
+    },
+    "issues": {
+      "description": "Files that could not be analysed and why.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FileIssue"
+      }
+    },
+    "kb": {
+      "$ref": "#/$defs/KbInfo"
+    },
+    "objects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ObjectReport"
+      }
+    },
+    "run": {
+      "description": "Wall-clock facts about the run; omitted with `--reproducible`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RunInfo"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema": {
+      "type": "string"
+    },
+    "statistics": {
+      "$ref": "#/$defs/Statistics"
+    },
+    "summary": {
+      "$ref": "#/$defs/Summary"
+    },
+    "suppressions": {
+      "description": "Suppressions from the configuration and how many findings each one matched.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SuppressionUse"
+      }
+    },
+    "system": {
+      "$ref": "#/$defs/SystemInfo"
+    },
+    "tool": {
+      "$ref": "#/$defs/ToolInfo"
+    }
+  },
+  "required": [
+    "schema",
+    "tool",
+    "kb",
+    "input",
+    "system",
+    "summary",
+    "findings",
+    "objects",
+    "issues",
+    "suppressions",
+    "statistics"
+  ],
+  "$defs": {
+    "Category": {
+      "description": "Category of a legacy time symbol (data/time-symbols.toml), ordered by severity.",
+      "type": "string",
+      "enum": [
+        "abi-only",
+        "ipc-metadata",
+        "usage",
+        "interval",
+        "file-time",
+        "conversion",
+        "deadline",
+        "wallclock-set",
+        "wallclock-read"
+      ]
+    },
+    "Confidence": {
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "Dependency": {
+      "description": "One `DT_NEEDED` entry.",
+      "type": "object",
+      "properties": {
+        "found_via": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LinkSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "description": "Bytes from the input as lossy UTF-8 text.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The library file inside the root; `None` when the search found nothing.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PathText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "symbols": {
+          "description": "Number of the object's imports bound to this library.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "symbols"
+      ]
+    },
+    "Distro": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "pretty_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/PathText"
+        },
+        "version_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "source"
+      ]
+    },
+    "ElfClass": {
+      "type": "string",
+      "enum": [
+        "elf32",
+        "elf64"
+      ]
+    },
+    "ElfKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "other"
+          ]
+        },
+        {
+          "description": "`ET_EXEC`.",
+          "type": "string",
+          "const": "executable"
+        },
+        {
+          "description": "`ET_DYN` that is a program (has `PT_INTERP` or `DF_1_PIE`).",
+          "type": "string",
+          "const": "pie-executable"
+        },
+        {
+          "description": "`ET_DYN` without the marks of a program.",
+          "type": "string",
+          "const": "shared-library"
+        },
+        {
+          "description": "`ET_REL` with a `.modinfo` section.",
+          "type": "string",
+          "const": "kernel-module"
+        },
+        {
+          "description": "Other `ET_REL`.",
+          "type": "string",
+          "const": "relocatable"
+        },
+        {
+          "description": "`ET_CORE`.",
+          "type": "string",
+          "const": "core"
+        }
+      ]
+    },
+    "Evidence": {
+      "oneOf": [
+        {
+          "description": "An imported symbol and its category.",
+          "type": "object",
+          "properties": {
+            "category": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Category"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "import"
+            },
+            "symbol": {
+              "description": "Bytes from the input as lossy UTF-8 text.",
+              "type": "string"
+            },
+            "version": {
+              "description": "Bytes from the input as lossy UTF-8 text.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "symbol"
+          ]
+        },
+        {
+          "description": "The object's ABI and C library.",
+          "type": "object",
+          "properties": {
+            "abi": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "abi"
+            },
+            "libc": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LibcFamily"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "libc_version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "abi"
+          ]
+        },
+        {
+          "description": "A string found in the object.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "string-ref"
+            },
+            "offset": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text",
+            "offset"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "runtime"
+            },
+            "runtime": {
+              "$ref": "#/$defs/Runtime"
+            }
+          },
+          "required": [
+            "kind",
+            "runtime"
+          ]
+        },
+        {
+          "description": "A knowledge-base entry the conclusion depends on.",
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "kb"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "key",
+            "source"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "kernel"
+            },
+            "source": {
+              "$ref": "#/$defs/PathText"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "version",
+            "source"
+          ]
+        },
+        {
+          "description": "The C library instance the conclusion depends on.",
+          "type": "object",
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "family": {
+              "$ref": "#/$defs/LibcFamily"
+            },
+            "kind": {
+              "type": "string",
+              "const": "libc"
+            },
+            "path": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PathText"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "family",
+            "detail"
+          ]
+        },
+        {
+          "description": "A file in the input.",
+          "type": "object",
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "file"
+            },
+            "path": {
+              "$ref": "#/$defs/PathText"
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "detail"
+          ]
+        },
+        {
+          "description": "A dynamic-linking edge: `from` binds `symbols` from the library `to`.",
+          "type": "object",
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/PathText"
+            },
+            "kind": {
+              "type": "string",
+              "const": "dependency"
+            },
+            "symbols": {
+              "type": "array",
+              "items": {
+                "description": "Bytes from the input as lossy UTF-8 text.",
+                "type": "string"
+              }
+            },
+            "to": {
+              "$ref": "#/$defs/PathText"
+            }
+          },
+          "required": [
+            "kind",
+            "from",
+            "to",
+            "symbols"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "note"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ]
+        }
+      ]
+    },
+    "FileIssue": {
+      "type": "object",
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/IssueKind"
+        },
+        "path": {
+          "$ref": "#/$defs/PathText"
+        }
+      },
+      "required": [
+        "path",
+        "kind",
+        "detail"
+      ]
+    },
+    "Finding": {
+      "type": "object",
+      "properties": {
+        "confidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Confidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          }
+        },
+        "failure_mode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "remediation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "risk": {
+          "$ref": "#/$defs/Risk"
+        },
+        "rollover": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rollover"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule": {
+          "type": "string"
+        },
+        "suppressed": {
+          "description": "Suppression reason from the configuration; suppressed findings stay listed but do\nnot count towards the status, the summary or the exit code.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "title",
+        "risk",
+        "evidence"
+      ]
+    },
+    "InputInfo": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/InputKind"
+        },
+        "path": {
+          "$ref": "#/$defs/PathText"
+        }
+      },
+      "required": [
+        "path",
+        "kind"
+      ]
+    },
+    "InputKind": {
+      "type": "string",
+      "enum": [
+        "directory",
+        "file"
+      ]
+    },
+    "IssueKind": {
+      "oneOf": [
+        {
+          "description": "Larger than `--max-file-size`.",
+          "type": "string",
+          "const": "too-large"
+        },
+        {
+          "description": "Could not be opened or read.",
+          "type": "string",
+          "const": "unreadable"
+        },
+        {
+          "description": "ELF magic present but the file could not be parsed.",
+          "type": "string",
+          "const": "parse-error"
+        },
+        {
+          "description": "The parser panicked; the file was skipped.",
+          "type": "string",
+          "const": "internal-error"
+        },
+        {
+          "description": "FIFO, device or socket: recorded, never opened.",
+          "type": "string",
+          "const": "special-file"
+        },
+        {
+          "description": "A walk limit (entries, depth) was reached.",
+          "type": "string",
+          "const": "limit-reached"
+        }
+      ]
+    },
+    "KbInfo": {
+      "type": "object",
+      "properties": {
+        "sha256": {
+          "description": "SHA-256 over the knowledge-base files in a fixed order.",
+          "type": "string"
+        },
+        "source": {
+          "description": "`embedded` or the `--kb` directory.",
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "sha256",
+        "source"
+      ]
+    },
+    "KernelFact": {
+      "type": "object",
+      "properties": {
+        "class": {
+          "$ref": "#/$defs/ElfClass"
+        },
+        "source": {
+          "$ref": "#/$defs/PathText"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "class",
+        "source"
+      ]
+    },
+    "LibcFamily": {
+      "type": "string",
+      "enum": [
+        "glibc",
+        "musl",
+        "uclibc-ng",
+        "bionic"
+      ]
+    },
+    "LibcInstance": {
+      "description": "A C library found in (or inferred for) the input.",
+      "type": "object",
+      "properties": {
+        "abi": {
+          "description": "ABI of the library file (data/abi.toml id).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence": {
+          "description": "How the version and capability were established.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "family": {
+          "$ref": "#/$defs/LibcFamily"
+        },
+        "path": {
+          "description": "The library file, when found in the input.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PathText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "time64_capable": {
+          "description": "Whether the library has time64 entry points (or, for uClibc-ng, was built with\n`UCLIBC_USE_TIME64`); `None` when it cannot be told.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "users": {
+          "description": "Number of objects bound to this instance (through the loader search, or by the\nfallback described in docs/ARCHITECTURE.md 8.10).",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "family",
+        "evidence",
+        "users"
+      ]
+    },
+    "LinkInfo": {
+      "description": "How the library search of one object turned out (docs/ARCHITECTURE.md 8.5).",
+      "type": "object",
+      "properties": {
+        "dependencies": {
+          "description": "`DT_NEEDED` entries in order, with the file each resolves to.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Dependency"
+          }
+        },
+        "libc": {
+          "description": "The C library file the object's imports bind to, when the search found one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PathText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "missing_versions": {
+          "description": "Symbol versions the object requires that the library it names does not define,\nas `VERSION (file)`; such an object fails to start.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unresolved_symbols": {
+          "description": "Strong imports that no object in the load scope defines.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "dependencies",
+        "unresolved_symbols",
+        "missing_versions"
+      ]
+    },
+    "LinkSource": {
+      "description": "Which step of the loader's search found a library.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "rpath",
+            "runpath"
+          ]
+        },
+        {
+          "description": "The `DT_NEEDED` name contains a slash and is used as a path.",
+          "type": "string",
+          "const": "path"
+        },
+        {
+          "description": "A library already loaded under this name (`DT_SONAME`).",
+          "type": "string",
+          "const": "loaded"
+        },
+        {
+          "description": "`/etc/ld.so.conf` and its includes (glibc, uClibc-ng).",
+          "type": "string",
+          "const": "ld-so-conf"
+        },
+        {
+          "description": "`/etc/ld-musl-<arch>.path`.",
+          "type": "string",
+          "const": "musl-path-file"
+        },
+        {
+          "description": "The C library's built-in directories.",
+          "type": "string",
+          "const": "default"
+        }
+      ]
+    },
+    "Linkage": {
+      "oneOf": [
+        {
+          "description": "Has `DT_NEEDED` entries or a `PT_INTERP`: uses a dynamic loader.",
+          "type": "string",
+          "const": "dynamic"
+        },
+        {
+          "description": "No dynamic loader, no `PT_DYNAMIC`.",
+          "type": "string",
+          "const": "static"
+        },
+        {
+          "description": "Position-independent static executable: `PT_DYNAMIC` for self-relocation only.",
+          "type": "string",
+          "const": "static-pie"
+        }
+      ]
+    },
+    "ObjectReport": {
+      "type": "object",
+      "properties": {
+        "abi": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "class": {
+          "$ref": "#/$defs/ElfClass"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Finding"
+          }
+        },
+        "interp": {
+          "description": "Bytes from the input as lossy UTF-8 text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/ElfKind"
+        },
+        "libc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LibcFamily"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "link": {
+          "description": "Dynamic linking as the loader would do it inside the root; `None` for static\nobjects, non-userland files and single-file input.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LinkInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "linkage": {
+          "$ref": "#/$defs/Linkage"
+        },
+        "machine": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "needed": {
+          "type": "array",
+          "items": {
+            "description": "Bytes from the input as lossy UTF-8 text.",
+            "type": "string"
+          }
+        },
+        "path": {
+          "$ref": "#/$defs/PathText"
+        },
+        "runtime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Runtime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "same_content": {
+          "description": "Other paths with the same content (hard links, copies).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PathText"
+          }
+        },
+        "sections": {
+          "$ref": "#/$defs/SectionState"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "status": {
+          "$ref": "#/$defs/Status"
+        },
+        "time_abi": {
+          "$ref": "#/$defs/TimeAbi"
+        },
+        "unknown_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnknownReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "path",
+        "same_content",
+        "sha256",
+        "size",
+        "kind",
+        "class",
+        "machine",
+        "linkage",
+        "sections",
+        "needed",
+        "time_abi",
+        "status",
+        "findings",
+        "warnings"
+      ]
+    },
+    "PathText": {
+      "description": "A path in the report: lossy text plus the exact bytes in base64 when the path is not\nvalid UTF-8 (docs/THREAT-MODEL.md T7).",
+      "type": "object",
+      "properties": {
+        "base64": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "Risk": {
+      "type": "string",
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "Rollover": {
+      "oneOf": [
+        {
+          "description": "Already failing or able to corrupt data today.",
+          "type": "string",
+          "const": "already-now"
+        },
+        {
+          "description": "NTP era 0 ends 2036-02-07.",
+          "type": "string",
+          "const": "ntp2036"
+        },
+        {
+          "description": "Signed 32-bit `time_t` overflows 2038-01-19.",
+          "type": "string",
+          "const": "unix2038"
+        },
+        {
+          "description": "GPS week-number rollover 2038-11-21.",
+          "type": "string",
+          "const": "wnro2038"
+        },
+        {
+          "description": "Unsigned 32-bit seconds overflow 2106-02-07.",
+          "type": "string",
+          "const": "unix2106"
+        }
+      ]
+    },
+    "RunInfo": {
+      "type": "object",
+      "properties": {
+        "duration_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "started_unix": {
+          "description": "Seconds since the Unix epoch when the scan started.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "started_unix",
+        "duration_ms"
+      ]
+    },
+    "Runtime": {
+      "oneOf": [
+        {
+          "description": "Go build information (`\\xff Go buildinf:`).",
+          "type": "object",
+          "properties": {
+            "goarch": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "go"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Rust standard library markers.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "rust"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "SectionState": {
+      "oneOf": [
+        {
+          "description": "Section headers including `.symtab`.",
+          "type": "string",
+          "const": "present"
+        },
+        {
+          "description": "Section headers without `.symtab` (`strip`).",
+          "type": "string",
+          "const": "stripped"
+        },
+        {
+          "description": "No usable section headers (`sstrip` or corrupted).",
+          "type": "string",
+          "const": "missing"
+        }
+      ]
+    },
+    "Statistics": {
+      "type": "object",
+      "properties": {
+        "directories": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "elf_files": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "entries": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "regular_files": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "special_files": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "symlinks": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "unique_elf": {
+          "description": "ELF files after merging hard links and identical content.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "entries",
+        "directories",
+        "regular_files",
+        "symlinks",
+        "special_files",
+        "elf_files",
+        "unique_elf"
+      ]
+    },
+    "Status": {
+      "type": "string",
+      "enum": [
+        "at-risk",
+        "review",
+        "no-issue-found",
+        "not-analysable"
+      ]
+    },
+    "Summary": {
+      "type": "object",
+      "properties": {
+        "by_status": {
+          "type": "object",
+          "properties": {
+            "at-risk": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "no-issue-found": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "not-analysable": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "review": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "by_time_abi": {
+          "type": "object",
+          "properties": {
+            "mixed": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "none-observed": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "time32": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "time64": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "unknown": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "findings_by_risk": {
+          "description": "Unsuppressed findings per risk.",
+          "type": "object",
+          "properties": {
+            "high": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "info": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "low": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "medium": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "highest_risk": {
+          "description": "Highest risk among unsuppressed findings.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Risk"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "objects": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "suppressed": {
+          "description": "Findings marked by a suppression.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "objects",
+        "by_status",
+        "by_time_abi",
+        "findings_by_risk",
+        "suppressed"
+      ]
+    },
+    "SuppressionUse": {
+      "description": "A suppression from the configuration file (`[[suppress]]`).",
+      "type": "object",
+      "properties": {
+        "matched": {
+          "description": "Number of findings this suppression marked.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "path": {
+          "description": "Path glob relative to the root; `None` matches every subject, including the\ninput as a whole.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "reason",
+        "matched"
+      ]
+    },
+    "SystemInfo": {
+      "type": "object",
+      "properties": {
+        "distro": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Distro"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kernel": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KernelFact"
+          }
+        },
+        "libc": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibcInstance"
+          }
+        }
+      },
+      "required": [
+        "libc",
+        "kernel"
+      ]
+    },
+    "TimeAbi": {
+      "type": "string",
+      "enum": [
+        "time32",
+        "time64",
+        "mixed",
+        "none-observed",
+        "unknown"
+      ]
+    },
+    "ToolInfo": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "UnknownReason": {
+      "oneOf": [
+        {
+          "description": "Statically linked, no recognised runtime (v1 has no static heuristics).",
+          "type": "string",
+          "const": "static-no-imports"
+        },
+        {
+          "description": "uClibc-ng >= 1.0.46: the `UCLIBC_USE_TIME64` state of the library is not known.",
+          "type": "string",
+          "const": "uclibc-time64-state"
+        },
+        {
+          "description": "The C library this object uses could not be identified.",
+          "type": "string",
+          "const": "unknown-libc"
+        },
+        {
+          "description": "The ABI is not in data/abi.toml or the C library has no verified mode on it.",
+          "type": "string",
+          "const": "unknown-abi"
+        },
+        {
+          "description": "The file could not be parsed.",
+          "type": "string",
+          "const": "parse-error"
+        },
+        {
+          "description": "Not a user-space program or library (kernel module, relocatable object, core file).",
+          "type": "string",
+          "const": "not-userland"
+        }
+      ]
+    }
+  }
+}

@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize, Serializer};
 
 /// Version of the Rollover tool, taken from the workspace manifest.
@@ -71,9 +72,24 @@ impl Serialize for ByteStr {
     }
 }
 
+impl JsonSchema for ByteStr {
+    fn schema_name() -> Cow<'static, str> {
+        "ByteStr".into()
+    }
+    fn inline_schema() -> bool {
+        true
+    }
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "string",
+            "description": "Bytes from the input as lossy UTF-8 text."
+        })
+    }
+}
+
 /// A path in the report: lossy text plus the exact bytes in base64 when the path is not
 /// valid UTF-8 (docs/THREAT-MODEL.md T7).
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
 pub struct PathText {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,7 +142,9 @@ pub fn base64_encode(data: &[u8]) -> String {
 // ELF facts (extracted, never judged)
 // ---------------------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum ElfClass {
     Elf32,
@@ -142,14 +160,14 @@ impl ElfClass {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Endian {
     Little,
     Big,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ElfKind {
     /// `ET_EXEC`.
@@ -167,7 +185,7 @@ pub enum ElfKind {
     Other,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Linkage {
     /// Has `DT_NEEDED` entries or a `PT_INTERP`: uses a dynamic loader.
@@ -178,7 +196,7 @@ pub enum Linkage {
     StaticPie,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum SectionState {
     /// Section headers including `.symtab`.
@@ -189,7 +207,7 @@ pub enum SectionState {
     Missing,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
 pub enum Runtime {
     /// Go build information (`\xff Go buildinf:`).
@@ -262,7 +280,9 @@ pub struct ElfFacts {
 // Knowledge-level enums
 // ---------------------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum LibcFamily {
     Glibc,
@@ -283,7 +303,7 @@ impl LibcFamily {
 }
 
 /// How a C library sizes `time_t` on an ABI (data/abi.toml).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum TimeMode {
     /// 64-bit for every C library on this ABI.
@@ -304,7 +324,9 @@ pub enum TimeMode {
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum TimeAbi {
     Time32,
@@ -314,7 +336,9 @@ pub enum TimeAbi {
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum UnknownReason {
     /// Statically linked, no recognised runtime (v1 has no static heuristics).
@@ -332,7 +356,9 @@ pub enum UnknownReason {
 }
 
 /// Category of a legacy time symbol (data/time-symbols.toml), ordered by severity.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Category {
     AbiOnly,
@@ -362,7 +388,9 @@ impl Category {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Risk {
     Info,
@@ -371,7 +399,9 @@ pub enum Risk {
     High,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Confidence {
     Low,
@@ -379,7 +409,9 @@ pub enum Confidence {
     High,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Rollover {
     /// Already failing or able to corrupt data today.
@@ -394,7 +426,9 @@ pub enum Rollover {
     Unix2106,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Status {
     AtRisk,
@@ -459,7 +493,7 @@ pub struct RuleInfo {
     pub ships_in: &'static str,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
 pub enum Evidence {
     /// An imported symbol and its category.
@@ -503,12 +537,18 @@ pub enum Evidence {
         path: PathText,
         detail: String,
     },
+    /// A dynamic-linking edge: `from` binds `symbols` from the library `to`.
+    Dependency {
+        from: PathText,
+        to: PathText,
+        symbols: Vec<ByteStr>,
+    },
     Note {
         text: String,
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Finding {
     pub rule: &'static str,
     pub title: String,
@@ -518,7 +558,8 @@ pub struct Finding {
     pub evidence: Vec<Evidence>,
     pub failure_mode: Option<String>,
     pub remediation: Option<String>,
-    /// Suppression reason from the configuration (M2); suppressed findings stay listed.
+    /// Suppression reason from the configuration; suppressed findings stay listed but do
+    /// not count towards the status, the summary or the exit code.
     pub suppressed: Option<String>,
 }
 
@@ -526,7 +567,7 @@ pub struct Finding {
 // Report
 // ---------------------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Report {
     pub schema: &'static str,
     pub tool: ToolInfo,
@@ -542,16 +583,30 @@ pub struct Report {
     pub objects: Vec<ObjectReport>,
     /// Files that could not be analysed and why.
     pub issues: Vec<FileIssue>,
+    /// Suppressions from the configuration and how many findings each one matched.
+    pub suppressions: Vec<SuppressionUse>,
     pub statistics: Statistics,
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// A suppression from the configuration file (`[[suppress]]`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct SuppressionUse {
+    pub rule: String,
+    /// Path glob relative to the root; `None` matches every subject, including the
+    /// input as a whole.
+    pub path: Option<String>,
+    pub reason: String,
+    /// Number of findings this suppression marked.
+    pub matched: u64,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct ToolInfo {
     pub name: &'static str,
     pub version: &'static str,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct KbInfo {
     pub version: String,
     /// SHA-256 over the knowledge-base files in a fixed order.
@@ -560,27 +615,27 @@ pub struct KbInfo {
     pub source: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum InputKind {
     Directory,
     File,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct InputInfo {
     pub path: PathText,
     pub kind: InputKind,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct RunInfo {
     /// Seconds since the Unix epoch when the scan started.
     pub started_unix: u64,
     pub duration_ms: u64,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, JsonSchema)]
 pub struct SystemInfo {
     pub libc: Vec<LibcInstance>,
     pub distro: Option<Distro>,
@@ -588,9 +643,11 @@ pub struct SystemInfo {
 }
 
 /// A C library found in (or inferred for) the input.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct LibcInstance {
     pub family: LibcFamily,
+    /// ABI of the library file (data/abi.toml id).
+    pub abi: Option<String>,
     pub version: Option<String>,
     /// Whether the library has time64 entry points (or, for uClibc-ng, was built with
     /// `UCLIBC_USE_TIME64`); `None` when it cannot be told.
@@ -599,11 +656,12 @@ pub struct LibcInstance {
     pub path: Option<PathText>,
     /// How the version and capability were established.
     pub evidence: Vec<String>,
-    /// Number of objects that use this instance.
+    /// Number of objects bound to this instance (through the loader search, or by the
+    /// fallback described in docs/ARCHITECTURE.md 8.10).
     pub users: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Distro {
     pub id: String,
     pub version_id: Option<String>,
@@ -611,14 +669,14 @@ pub struct Distro {
     pub source: PathText,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct KernelFact {
     pub version: String,
     pub class: ElfClass,
     pub source: PathText,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct ObjectReport {
     pub path: PathText,
     /// Other paths with the same content (hard links, copies).
@@ -635,6 +693,9 @@ pub struct ObjectReport {
     pub interp: Option<ByteStr>,
     pub needed: Vec<ByteStr>,
     pub libc: Option<LibcFamily>,
+    /// Dynamic linking as the loader would do it inside the root; `None` for static
+    /// objects, non-userland files and single-file input.
+    pub link: Option<LinkInfo>,
     pub time_abi: TimeAbi,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unknown_reason: Option<UnknownReason>,
@@ -645,7 +706,50 @@ pub struct ObjectReport {
     pub warnings: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+/// How the library search of one object turned out (docs/ARCHITECTURE.md 8.5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct LinkInfo {
+    /// `DT_NEEDED` entries in order, with the file each resolves to.
+    pub dependencies: Vec<Dependency>,
+    /// The C library file the object's imports bind to, when the search found one.
+    pub libc: Option<PathText>,
+    /// Strong imports that no object in the load scope defines.
+    pub unresolved_symbols: u64,
+    /// Symbol versions the object requires that the library it names does not define,
+    /// as `VERSION (file)`; such an object fails to start.
+    pub missing_versions: Vec<String>,
+}
+
+/// One `DT_NEEDED` entry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Dependency {
+    pub name: ByteStr,
+    /// The library file inside the root; `None` when the search found nothing.
+    pub path: Option<PathText>,
+    pub found_via: Option<LinkSource>,
+    /// Number of the object's imports bound to this library.
+    pub symbols: u64,
+}
+
+/// Which step of the loader's search found a library.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum LinkSource {
+    /// The `DT_NEEDED` name contains a slash and is used as a path.
+    Path,
+    /// A library already loaded under this name (`DT_SONAME`).
+    Loaded,
+    Rpath,
+    Runpath,
+    /// `/etc/ld.so.conf` and its includes (glibc, uClibc-ng).
+    LdSoConf,
+    /// `/etc/ld-musl-<arch>.path`.
+    MuslPathFile,
+    /// The C library's built-in directories.
+    Default,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum IssueKind {
     /// Larger than `--max-file-size`.
@@ -662,23 +766,27 @@ pub enum IssueKind {
     LimitReached,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
 pub struct FileIssue {
     pub path: PathText,
     pub kind: IssueKind,
     pub detail: String,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, JsonSchema)]
 pub struct Summary {
     pub objects: u64,
     pub by_status: BTreeMap<Status, u64>,
     pub by_time_abi: BTreeMap<TimeAbi, u64>,
+    /// Unsuppressed findings per risk.
     pub findings_by_risk: BTreeMap<Risk, u64>,
+    /// Highest risk among unsuppressed findings.
     pub highest_risk: Option<Risk>,
+    /// Findings marked by a suppression.
+    pub suppressed: u64,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, JsonSchema)]
 pub struct Statistics {
     pub entries: u64,
     pub directories: u64,
@@ -688,6 +796,15 @@ pub struct Statistics {
     pub elf_files: u64,
     /// ELF files after merging hard links and identical content.
     pub unique_elf: u64,
+}
+
+/// JSON Schema (draft 2020-12) of the report, pretty-printed with a trailing newline.
+/// `schema/report.schema.json` is this output; a test keeps the two in sync.
+pub fn report_schema_json() -> String {
+    let schema = schemars::schema_for!(Report);
+    let mut s = serde_json::to_string_pretty(&schema).expect("schema serialises");
+    s.push('\n');
+    s
 }
 
 #[cfg(test)]
@@ -729,6 +846,25 @@ mod tests {
         assert!(Category::Deadline > Category::Conversion);
         assert!(Category::Interval > Category::AbiOnly);
         assert!(Risk::High > Risk::Medium && Confidence::High > Confidence::Medium);
+    }
+
+    /// `schema/report.schema.json` must match the types. Regenerate with
+    /// `ROLLOVER_UPDATE_SCHEMA=1 cargo test -p rollover-model`.
+    #[test]
+    fn committed_schema_matches_the_types() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../schema/report.schema.json"
+        );
+        let want = report_schema_json();
+        if std::env::var_os("ROLLOVER_UPDATE_SCHEMA").is_some() {
+            std::fs::write(path, &want).unwrap();
+        }
+        let have = std::fs::read_to_string(path).unwrap_or_default();
+        assert!(
+            have == want,
+            "schema/report.schema.json is out of date; run ROLLOVER_UPDATE_SCHEMA=1 cargo test -p rollover-model"
+        );
     }
 
     #[test]
