@@ -24,6 +24,8 @@ FLAGSETS = {
 
 # Probe -> (source, language, how it uses time).
 #   symbols  imports time functions from the C library directly
+#   abionly  imports only calls whose symbols glibc redirects for time64 (ioctl, fcntl);
+#            musl does not redirect them
 #   none     no time-related C library imports
 #   dlsym    obtains clock_gettime through dlsym() only
 #   rawsys   calls the clock through syscall() only
@@ -35,7 +37,7 @@ PROBES_TABLE = {
     "convert": ("convert.c", "c", "symbols"),
     "filetime": ("filetime.c", "c", "symbols"),
     "interval": ("interval.c", "c", "symbols"),
-    "abionly": ("abionly.c", "c", "symbols"),
+    "abionly": ("abionly.c", "c", "abionly"),
     "dlsym": ("dlsym.c", "c", "dlsym"),
     "rawsys": ("rawsys.c", "c", "rawsys"),
     "none": ("none.c", "c", "none"),

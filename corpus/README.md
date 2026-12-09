@@ -46,3 +46,14 @@ python3 corpus/verify.py
   after the libpthread merge), so a symbol version >= 2.34 does not imply time64.
 - binutils 2.42 `readelf -D` lists no symbols for `sstrip`ed files that only have
   `DT_GNU_HASH`; `verify.py` checks those through their unstripped sibling.
+- musl's `<dlfcn.h>` redirects `dlsym` to `__dlsym_time64` only when `_REDIR_TIME64` is
+  already defined by an earlier header; `dlsym.c` includes `<dlfcn.h>` first, so on
+  32-bit musl >= 1.2 it imports the legacy `dlsym` although its `time_t` is 64-bit.
+- musl does not redirect `ioctl` or `fcntl`; `abionly` shows no time ABI on musl.
+- Bootlin's armv7 musl GCC accepts `-static-pie` but links a dynamic executable;
+  `build.py` rejects static links that have `PT_INTERP`.
+- uClibc-ng names its library `libuClibc-<version>.so` (`libc.so.0` links to it) and
+  embeds `uClibc-ng release release version <version>.`; a time64 build exports the
+  same names as a time32 one.
+- The 2020.02 Bootlin musl tarball contains an absolute symlink for the musl loader;
+  `fetch-toolchains.py` skips such links and lists them.

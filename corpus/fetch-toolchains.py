@@ -5,7 +5,8 @@
     python3 corpus/fetch-toolchains.py --apt [NAME ...]
                                                      print the apt-get command for the
                                                      pinned Ubuntu packages
-    python3 corpus/fetch-toolchains.py --pin NAME ... fetch the publisher's .sha256 file
+    python3 corpus/fetch-toolchains.py --pin NAME ... fetch the publisher's checksum file
+                                                     (<name>.sha256 next to the tarball)
                                                      and write it into toolchains.toml
 
 Tarballs land in corpus/toolchains/<name>/ (ignored by git). A tarball whose SHA-256 does
@@ -44,9 +45,24 @@ def download(url, dest):
 
 
 def safe_extract(archive, dest):
-    """Extract with the 'data' filter: no absolute paths, no escaping links, no devices."""
+    """Extract with the 'data' filter: no absolute paths, no escaping links, no devices.
+
+    Symbolic links with an absolute target (older Bootlin sysroots point the musl loader
+    at /lib/libc.so) are skipped and listed instead of failing the whole extraction: they
+    point outside the toolchain and cross-compiling does not use them."""
+    skipped = []
+
+    def data_or_skip(member, path):
+        try:
+            return tarfile.data_filter(member, path)
+        except tarfile.AbsoluteLinkError:
+            skipped.append(f"{member.name} -> {member.linkname}")
+            return None
+
     with tarfile.open(archive) as tf:
-        tf.extractall(dest, filter="data")
+        tf.extractall(dest, filter=data_or_skip)
+    for s in skipped:
+        print(f"  skipped absolute symlink {s}")
 
 
 def fetch(tc):
@@ -78,12 +94,23 @@ def fetch(tc):
     return True
 
 
+def checksum_url(url):
+    """Bootlin publishes <name>.sha256 next to <name>.tar.xz / <name>.tar.bz2."""
+    base = url.rsplit("/", 1)[1]
+    stem = re.sub(r"\.tar\.(xz|bz2|gz)$", "", base)
+    if stem == base:
+        sys.exit(f"unexpected tarball name: {base}")
+    return url[: -len(base)] + stem + ".sha256", base
+
+
 def pin(tc, text):
-    """Return toolchains.toml text with this entry's sha256 filled from <url>.sha256."""
-    with urllib.request.urlopen(tc["url"] + ".sha256", timeout=60) as r:
+    """Return toolchains.toml text with this entry's sha256 filled from the publisher's
+    checksum file, which must name the tarball of `url`."""
+    sum_url, tarball = checksum_url(tc["url"])
+    with urllib.request.urlopen(sum_url, timeout=60) as r:
         line = r.read().decode("ascii", "replace").split()
-    if not line or not HEX64.match(line[0].lower()):
-        sys.exit(f"{tc['name']}: unexpected .sha256 content: {line[:2]}")
+    if len(line) < 2 or not HEX64.match(line[0].lower()) or line[1].lstrip("*") != tarball:
+        sys.exit(f"{tc['name']}: unexpected checksum file content: {line[:2]}")
     digest = line[0].lower()
     block = re.compile(
         r'(name = "' + re.escape(tc["name"]) + r'"\n(?:(?!\[\[toolchain\]\]).*\n)*?'

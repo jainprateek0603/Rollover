@@ -40,8 +40,13 @@ def time_abi(tc, abis, use, bits, linking):
     if mode == "always32":
         return "time32" if use == "symbols" else "none-observed"
     # dual (glibc) and redirect (musl): the import names decide.
-    if use == "symbols" or (use == "dlsym" and tc["libc"] == "musl"):
+    if use == "symbols" or (use == "abionly" and mode == "dual"):
         return "time32" if bits == 32 else "time64"
+    if use == "dlsym" and mode == "redirect":
+        # musl's <dlfcn.h> redirects dlsym to __dlsym_time64 only if _REDIR_TIME64 is
+        # already defined, which <dlfcn.h> does not arrange itself; dlsym.c includes it
+        # first, so the import is the legacy dlsym on every musl version.
+        return "time32"
     return "none-observed"
 
 
@@ -50,10 +55,12 @@ def hazards(tc, abis, use, bits, linking):
     per_libc_32 = abis[tc["abi"]]["time"] == "per-libc"
     if linking != "dynamic":
         out.append("static-no-imports")
-    if use == "rawsys" and per_libc_32:
+    if use == "rawsys" and matrix.time_mode(tc, abis) not in ("always64", "single64"):
+        # ABIs whose C library is 64-bit-only (riscv32) have no time32 system call.
         out.append("raw-time32-syscall")
-    if use == "dlsym" and tc["libc"] == "glibc" and matrix.time_mode(tc, abis) == "dual":
-        # glibc's dlsym returns the legacy clock_gettime whatever the caller's time_t.
+    if use == "dlsym" and matrix.time_mode(tc, abis) in ("dual", "redirect"):
+        # glibc's dlsym, and musl's legacy dlsym (see time_abi), return the legacy
+        # clock_gettime whatever the caller's time_t.
         out.append("dlsym-legacy-symbol")
     if use == "utmp" and tc["libc"] == "glibc" and per_libc_32 \
             and matrix.version_tuple(tc["libc_version"]) < (2, 40):

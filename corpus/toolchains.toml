@@ -17,10 +17,10 @@
 #   static, static_pie  whether the toolchain can link these
 #   cxx                 whether a C++ compiler is available
 #
-# Bootlin entries (https://toolchains.bootlin.com) follow the published naming scheme
-# <arch>--<libc>--<variant>-<release>.tar.xz, but their URLs and checksums have NOT been
-# confirmed yet (`verified = false`, empty `sha256`): the host was not reachable from the
-# environment where this file was written. Their libc facts are left empty until then.
+# Bootlin entries (https://toolchains.bootlin.com) use the published naming scheme
+# <arch>--<libc>--<variant>-<release>.tar.{xz,bz2}; their checksums were recorded with
+# `fetch-toolchains.py --pin` from the publisher's <name>.sha256 files. Release 2024.05-1
+# is the main set; older releases supply musl < 1.2 and uClibc-ng < 1.0.46.
 
 [[toolchain]]
 name = "ubuntu-armhf-glibc"
@@ -79,112 +79,205 @@ static_pie = true
 cxx = false                 # musl-gcc wraps the C compiler only
 verified = true
 
-# ---- Bootlin (unverified, see header) ----------------------------------------------
+# ---- Bootlin (see header) -----------------------------------------------------------
 
 [[toolchain]]
 name = "bootlin-armv7-eabihf-glibc"
 kind = "tarball"
 url = "https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/armv7-eabihf--glibc--stable-2024.05-1.tar.xz"
-sha256 = ""
+sha256 = "608263bc9dc3eadf0962ddb1165f1c2291001190f9927dee47d464e26374462c"
 abi = "arm"
 libc = "glibc"
-verified = false
+libc_version = "2.39"
+default_time_bits = 32
+static = true
+static_pie = false
+cxx = true
+verified = true
 
 [[toolchain]]
 name = "bootlin-armv7-eabihf-musl"
 kind = "tarball"
 url = "https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/armv7-eabihf--musl--stable-2024.05-1.tar.xz"
-sha256 = ""
+sha256 = "5b34157a4c9f53064002f12f57c42836cd551c591a4be6a99b3ee201add506aa"
 abi = "arm"
 libc = "musl"
-verified = false
+libc_version = "1.2.5"
+default_time_bits = 64
+static = true
+static_pie = false          # GCC accepts -static-pie but links a dynamic executable
+cxx = true
+verified = true
 
 [[toolchain]]
 name = "bootlin-armv7-eabihf-uclibc"
 kind = "tarball"
 url = "https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/armv7-eabihf--uclibc--stable-2024.05-1.tar.xz"
-sha256 = ""
+sha256 = "eec6e21cf9d36ab2e8b9dbf4e26311d3d152927c72550bfe84872858e63bcaf4"
 abi = "arm"
 libc = "uclibc-ng"
-verified = false
+libc_version = "1.0.50"
+default_time_bits = 64
+uclibc_time64 = true
+static = true
+static_pie = false
+cxx = true
+verified = true
 
 [[toolchain]]
 name = "bootlin-armv5-eabi-glibc"
 kind = "tarball"
 url = "https://toolchains.bootlin.com/downloads/releases/toolchains/armv5-eabi/tarballs/armv5-eabi--glibc--stable-2024.05-1.tar.xz"
-sha256 = ""
+sha256 = "13f2bea0b06fe560fe60d199cd9d3fb1f20e2335bcc79b90c5130c3916a3ed92"
 abi = "arm"
 libc = "glibc"
-verified = false
+libc_version = "2.39"
+default_time_bits = 32
+static = true
+static_pie = false
+cxx = true
+verified = true
 
 [[toolchain]]
 name = "bootlin-aarch64-glibc"
 kind = "tarball"
 url = "https://toolchains.bootlin.com/downloads/releases/toolchains/aarch64/tarballs/aarch64--glibc--stable-2024.05-1.tar.xz"
-sha256 = ""
+sha256 = "b0fad860eb94b503a56d66ca8b9ba06d2d4826943e37ebd1d7217423f6ea5bb2"
 abi = "aarch64"
 libc = "glibc"
-verified = false
+libc_version = "2.39"
+default_time_bits = 64
+static = true
+static_pie = true
+cxx = true
+verified = true
 
 [[toolchain]]
 name = "bootlin-x86-i686-musl"
 kind = "tarball"
 url = "https://toolchains.bootlin.com/downloads/releases/toolchains/x86-i686/tarballs/x86-i686--musl--stable-2024.05-1.tar.xz"
-sha256 = ""
+sha256 = "f16c0f2cff527bdf9753135d5e22dfe81390f3646c34d05d951d23f76fbe06e9"
 abi = "i386"
 libc = "musl"
-verified = false
+libc_version = "1.2.5"
+default_time_bits = 64
+static = true
+static_pie = true
+cxx = true
+verified = true
 
 [[toolchain]]
 name = "bootlin-mips32el-uclibc"
 kind = "tarball"
 url = "https://toolchains.bootlin.com/downloads/releases/toolchains/mips32el/tarballs/mips32el--uclibc--stable-2024.05-1.tar.xz"
-sha256 = ""
+sha256 = "ae4400a934074a3b1b39fb7ec79fb535da4e65b668f2330ca14576d072f6b13e"
 abi = "mips-o32"
 libc = "uclibc-ng"
-verified = false
+libc_version = "1.0.50"
+default_time_bits = 64
+uclibc_time64 = true
+static = true
+static_pie = false
+cxx = true
+verified = true
 
 [[toolchain]]
 name = "bootlin-mips32-glibc"
 kind = "tarball"
 url = "https://toolchains.bootlin.com/downloads/releases/toolchains/mips32/tarballs/mips32--glibc--stable-2024.05-1.tar.xz"
-sha256 = ""
+sha256 = "677402719c545e49eb71c3d27a5f495af38f60463b40ed705e24e43a9834c137"
 abi = "mips-o32"
 libc = "glibc"
-verified = false
+libc_version = "2.39"
+default_time_bits = 32
+static = true
+static_pie = false
+cxx = true
+verified = true
 
 [[toolchain]]
 name = "bootlin-mips64-n32-glibc"
 kind = "tarball"
 url = "https://toolchains.bootlin.com/downloads/releases/toolchains/mips64-n32/tarballs/mips64-n32--glibc--stable-2024.05-1.tar.xz"
-sha256 = ""
+sha256 = "411d6e399455c032759f71ec0aaba004da4157f462d1192c2accbbff8827fd13"
 abi = "mips-n32"
 libc = "glibc"
-verified = false
+libc_version = "2.39"
+default_time_bits = 32
+static = true
+static_pie = false
+cxx = true
+verified = true
 
 [[toolchain]]
 name = "bootlin-powerpc-e500mc-glibc"
 kind = "tarball"
 url = "https://toolchains.bootlin.com/downloads/releases/toolchains/powerpc-e500mc/tarballs/powerpc-e500mc--glibc--stable-2024.05-1.tar.xz"
-sha256 = ""
+sha256 = "365e30fda99630e5bcf04c4913f905640025b90cc9d1a4b17cccfc729827d335"
 abi = "ppc32"
 libc = "glibc"
-verified = false
+libc_version = "2.39"
+default_time_bits = 32
+static = true
+static_pie = false
+cxx = true
+verified = true
 
 [[toolchain]]
 name = "bootlin-riscv32-ilp32d-glibc"
 kind = "tarball"
 url = "https://toolchains.bootlin.com/downloads/releases/toolchains/riscv32-ilp32d/tarballs/riscv32-ilp32d--glibc--bleeding-edge-2024.05-1.tar.xz"
-sha256 = ""
+sha256 = "944fb2719d8657f1c5ee359046caca25a2080fe3535e99cc9dca78c20973c6c8"
 abi = "riscv32"
 libc = "glibc"
-verified = false
+libc_version = "2.39"
+default_time_bits = 64
+static = true
+static_pie = true
+cxx = true
+verified = true
 
 [[toolchain]]
 name = "bootlin-riscv64-lp64d-glibc"
 kind = "tarball"
 url = "https://toolchains.bootlin.com/downloads/releases/toolchains/riscv64-lp64d/tarballs/riscv64-lp64d--glibc--stable-2024.05-1.tar.xz"
-sha256 = ""
+sha256 = "78e16f3def8b2ff3da09c16155f993ac7e4dc1791d0904ada03fcb2e04910aab"
 abi = "riscv64"
 libc = "glibc"
-verified = false
+libc_version = "2.39"
+default_time_bits = 64
+static = true
+static_pie = false
+cxx = true
+verified = true
+
+# ---- Bootlin, older releases for the "old C library" rows of the matrix -------------
+
+[[toolchain]]
+name = "bootlin-armv7-eabihf-musl-old"
+kind = "tarball"
+url = "https://toolchains.bootlin.com/downloads/releases/toolchains/armv7-eabihf/tarballs/armv7-eabihf--musl--stable-2020.02-2.tar.bz2"
+sha256 = "d36fca2c4e80debfb9f2e63a66aab1b4345502ce951324e695bec5589df19b62"
+abi = "arm"
+libc = "musl"
+libc_version = "1.1.24"
+default_time_bits = 32
+static = true
+static_pie = false          # GCC accepts -static-pie but links a dynamic executable
+cxx = true
+verified = true
+
+[[toolchain]]
+name = "bootlin-mips32el-uclibc-old"
+kind = "tarball"
+url = "https://toolchains.bootlin.com/downloads/releases/toolchains/mips32el/tarballs/mips32el--uclibc--stable-2023.08-1.tar.bz2"
+sha256 = "98ec0d45de93f531896f4273f206ff1fe10d87bd728d11945c5a9f8cfff3de16"
+abi = "mips-o32"
+libc = "uclibc-ng"
+libc_version = "1.0.43"
+default_time_bits = 32
+uclibc_time64 = false
+static = true
+static_pie = false
+cxx = true
+verified = true

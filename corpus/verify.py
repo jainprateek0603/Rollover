@@ -64,6 +64,10 @@ def classify(exp, abis, sets, path):
     mode = matrix.time_mode(tc, abis)
     if mode in ("always64", "single64"):
         return "time64"
+    if mode == "switch":
+        # uClibc-ng: names carry no information; the library's build decides. Only
+        # versions before UCLIBC_USE_TIME64 existed (< 1.0.46) are known to be time32.
+        return "time32" if matrix.version_tuple(exp["libc_version"]) < (1, 0, 46) else "unknown"
     legacy, time64 = sets[exp["libc"]]
     names = set()
     for name, version in imports:

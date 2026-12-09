@@ -77,8 +77,11 @@ jobs:
       - run: cargo audit --deny warnings
 
   corpus:
-    # Pull-request subset of the Tier 1 matrix: the pinned Ubuntu toolchains.
+    # Pull-request subset of the Tier 1 matrix (docs/PLAN.md): arm glibc/musl, mips
+    # uClibc-ng (time64 and pre-time64), i686, x86-64.
     runs-on: ubuntu-24.04
+    env:
+      BOOTLIN: bootlin-armv7-eabihf-musl bootlin-mips32el-uclibc bootlin-mips32el-uclibc-old
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python3 corpus/gen-expected.py --check
@@ -86,7 +89,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo $(python3 corpus/fetch-toolchains.py --apt)
-      - run: python3 corpus/build.py ubuntu-armhf-glibc ubuntu-i686-glibc ubuntu-x86_64-glibc ubuntu-x86_64-musl
+      - name: Fetch pinned Bootlin toolchains (PR subset)
+        run: python3 corpus/fetch-toolchains.py $BOOTLIN
+      - run: python3 corpus/build.py ubuntu-armhf-glibc ubuntu-i686-glibc ubuntu-x86_64-glibc ubuntu-x86_64-musl $BOOTLIN
       - run: python3 corpus/verify.py
 
   kb-reproducible:

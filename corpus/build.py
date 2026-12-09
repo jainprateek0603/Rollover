@@ -13,9 +13,11 @@ time_t width, uClibc-ng time64 switch, apt package versions) are checked against
 toolchain itself; a mismatch stops the build. Standard library only.
 """
 import argparse
+import csv
 import hashlib
 import json
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -51,9 +53,12 @@ def find_tools(tc):
     root = TOOLCHAINS / tc["name"]
     if not (root / ".sha256").exists():
         return None
-    gccs = sorted(p for p in root.glob("*/bin/*-gcc") if p.is_file())
+    # Bootlin ships <arch>-buildroot-linux-<libc>-gcc plus a short <arch>-linux-gcc alias
+    # for the same wrapper; use the full triplet.
+    gccs = sorted(p for p in root.glob("*/bin/*-buildroot-linux-*-gcc") if p.is_file())
     if len(gccs) != 1:
-        raise BuildError(f"{tc['name']}: expected one */bin/*-gcc, found {gccs}")
+        raise BuildError(f"{tc['name']}: expected one */bin/*-buildroot-linux-*-gcc, "
+                         f"found {gccs}")
     prefix = str(gccs[0])[: -len("gcc")]
     cxx = prefix + "g++"
     return prefix + "gcc", cxx if Path(cxx).exists() else None, prefix + "strip"
@@ -96,6 +101,17 @@ def time_t_bits(cc, extra=()):
     raise BuildError(f"{cc}: cannot determine sizeof(time_t)")
 
 
+def summary_versions(tc):
+    """Package versions from a Bootlin toolchain's summary.csv, or None for apt entries."""
+    if tc["kind"] != "tarball":
+        return None
+    files = sorted((TOOLCHAINS / tc["name"]).glob("*/summary.csv"))
+    if len(files) != 1:
+        raise BuildError(f"{tc['name']}: expected one summary.csv, found {files}")
+    with open(files[0], newline="", encoding="utf-8") as f:
+        return {row["PACKAGE"]: row["VERSION"] for row in csv.DictReader(f)}
+
+
 def detect(tc, cc):
     """Check toolchains.toml facts against the toolchain; return the detected facts."""
     facts = {"time_t_bits_default": time_t_bits(cc)}
@@ -111,9 +127,15 @@ def detect(tc, cc):
             defs[k] for k in ("__UCLIBC_MAJOR__", "__UCLIBC_MINOR__", "__UCLIBC_SUBLEVEL__"))
         facts["uclibc_time64"] = "__UCLIBC_USE_TIME64__" in defs
     elif tc["libc"] == "musl":
-        # musl exposes no version macro; the pinned package / tarball fixes it.
+        # musl exposes no version macro: an apt package pins it, and a Bootlin tarball
+        # lists it in summary.csv (checked below).
         if "__GLIBC__" in defs or "__UCLIBC__" in defs:
             raise BuildError(f"{tc['name']}: not a musl toolchain")
+        summary = summary_versions(tc)
+        if summary is not None:
+            if "musl" not in summary:
+                raise BuildError(f"{tc['name']}: summary.csv lists no musl")
+            facts["libc_version"] = summary["musl"]
     for key, want in (("libc_version", tc.get("libc_version")),
                       ("uclibc_time64", tc.get("uclibc_time64"))):
         if key in facts and want is not None and facts[key] != want:
@@ -129,6 +151,26 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def has_interp(path):
+    """True if the ELF file has a PT_INTERP program header (minimal reader)."""
+    data = path.read_bytes()
+    if data[:4] != b"\x7fELF":
+        raise BuildError(f"{path}: not an ELF file")
+    is64, little = data[4] == 2, data[5] == 1
+    end = "<" if little else ">"
+    if is64:
+        phoff, = struct.unpack_from(end + "Q", data, 0x20)
+        phentsize, phnum = struct.unpack_from(end + "HH", data, 0x36)
+    else:
+        phoff, = struct.unpack_from(end + "I", data, 0x1C)
+        phentsize, phnum = struct.unpack_from(end + "HH", data, 0x2A)
+    for i in range(phnum):
+        p_type, = struct.unpack_from(end + "I", data, phoff + i * phentsize)
+        if p_type == 3:  # PT_INTERP
+            return True
+    return False
+
+
 def compile_probe(tc, tools, abis, flagset, linking, probe, dest):
     cc, cxx, _ = tools
     src, lang, _ = matrix.PROBES_TABLE[probe]
@@ -137,6 +179,10 @@ def compile_probe(tc, tools, abis, flagset, linking, probe, dest):
     cmd = [compiler, "-O2", "-Wall", *matrix.FLAGSETS[flagset], *link,
            "-o", str(dest), str(matrix.PROBES / src), *matrix.PROBE_LIBS.get(probe, [])]
     run(cmd)
+    if linking != "dynamic" and has_interp(dest):
+        # Some GCC builds accept -static-pie but silently link a dynamic executable.
+        raise BuildError(f"{tc['name']}: {linking} link of {probe} has PT_INTERP; "
+                         f"set {linking.replace('-', '_')} = false in toolchains.toml")
     want = matrix.time_bits(tc, abis, flagset)
     got = time_t_bits(compiler, matrix.FLAGSETS[flagset]) if lang == "c" else want
     if got != want:
