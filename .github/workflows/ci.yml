@@ -102,6 +102,40 @@ jobs:
         run: python3 corpus/evaluate.py
       - run: cargo test --locked -p rollover-elf --test corpus
 
+  unpack:
+    # docs/PLAN.md M3: the sandbox, unblob on hostile images, and the upgrade-pair
+    # acceptance test on synthetic OpenWrt-like images (corpus/firmware.py) built from
+    # the pinned musl 1.1.24 and 1.2.5 toolchains. The tests fail instead of skipping
+    # when bubblewrap or unblob is missing.
+    runs-on: ubuntu-24.04
+    env:
+      ROLLOVER_REQUIRE_SANDBOX: "1"
+      ROLLOVER_REQUIRE_UNBLOB: "1"
+      BOOTLIN: bootlin-armv7-eabihf-musl bootlin-armv7-eabihf-musl-old
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Allow unprivileged user namespaces (Ubuntu 24.04 restricts them)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install bubblewrap, extractors and image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap squashfs-tools u-boot-tools xz-utils e2fsprogs xfsprogs p7zip-full lz4 zstd unar lziprecover
+          python3 -m venv "$RUNNER_TEMP/unblob"
+          "$RUNNER_TEMP/unblob/bin/pip" install unblob==26.11.26
+          echo "$RUNNER_TEMP/unblob/bin" >> "$GITHUB_PATH"
+          sudo install -m 755 tools/sasquatch-compat.sh /usr/local/bin/sasquatch
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --locked -p rollover-sandbox -p rollover-image -p rollover-unpack -p rollover-cli
+      - run: python3 corpus/fetch-toolchains.py $BOOTLIN
+      - run: python3 corpus/build.py $BOOTLIN
+      - run: python3 corpus/firmware.py
+      - run: cargo build --release --locked -p rollover-cli
+      - name: M3 acceptance criteria (upgrade pair, extraction bombs)
+        run: python3 corpus/evaluate-firmware.py
+
   kb-reproducible:
     # The committed knowledge base must match what tools/kbgen.py writes at the pinned
     # upstream tags; this also catches hand edits to data/time-symbols.toml.
@@ -146,6 +180,6 @@ jobs:
       - name: Run each target for 60 s
         working-directory: fuzz
         run: |
-          for t in elf_facts dynamic_segment saferoot_resolver loader_config; do
+          for t in elf_facts dynamic_segment saferoot_resolver loader_config image_facts; do
             cargo fuzz run -O "$t" -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10
           done
