@@ -482,6 +482,69 @@ fn walk(root: &SafeRoot, limits: &WalkLimits) -> Walk {
 }
 
 // ---------------------------------------------------------------------------------------
+// Snapshot of a walk
+// ---------------------------------------------------------------------------------------
+
+/// The tree as the walker saw it, for path lookups without further system calls.
+///
+/// Library searches resolve many candidate paths; answering them from the walk keeps the
+/// result consistent with the inventory (a file that changes during the scan cannot make
+/// the two disagree) and costs no `lstat` per candidate. Entries the walk did not record
+/// (beyond a limit) are [`Node::Missing`].
+#[derive(Clone, Debug, Default)]
+pub struct TreeIndex {
+    nodes: std::collections::BTreeMap<Vec<u8>, Node>,
+}
+
+impl TreeIndex {
+    /// Builds the index from walk entries.
+    pub fn from_entries(entries: &[Entry]) -> Self {
+        let nodes = entries
+            .iter()
+            .map(|e| {
+                let n = match &e.kind {
+                    EntryKind::Dir => Node::Dir,
+                    EntryKind::Regular { .. } => Node::File,
+                    EntryKind::Symlink { target } => Node::Symlink(target.clone()),
+                    EntryKind::Special(_) => Node::Other,
+                };
+                (e.path.clone(), n)
+            })
+            .collect();
+        Self { nodes }
+    }
+
+    /// Resolves `path` inside the tree (see [`resolve_in_root`]).
+    pub fn resolve(&self, path: &[u8]) -> Result<Vec<u8>, ResolveError> {
+        resolve_in_root(self, path)
+    }
+
+    /// Names (last components) of the entries directly inside the directory `dir`, a
+    /// resolved relative path (`b""` for the root), in byte order.
+    pub fn children(&self, dir: &[u8]) -> Vec<&[u8]> {
+        let mut prefix = dir.to_vec();
+        if !prefix.is_empty() {
+            prefix.push(b'/');
+        }
+        self.nodes
+            .range(prefix.clone()..)
+            .take_while(|(k, _)| k.starts_with(&prefix))
+            .map(|(k, _)| &k[prefix.len()..])
+            .filter(|rest| !rest.contains(&b'/'))
+            .collect()
+    }
+}
+
+impl Lookup for TreeIndex {
+    fn node(&self, rel: &[u8]) -> Node {
+        if rel.is_empty() {
+            return Node::Dir;
+        }
+        self.nodes.get(rel).cloned().unwrap_or(Node::Missing)
+    }
+}
+
+// ---------------------------------------------------------------------------------------
 // Typing and hashing
 // ---------------------------------------------------------------------------------------
 
@@ -703,6 +766,23 @@ mod tests {
             _ => panic!(),
         };
         assert_eq!(ino(2), ino(7));
+
+        // The walk snapshot answers the same lookups as the live tree.
+        let index = TreeIndex::from_entries(&walk.entries);
+        for p in [
+            &b"bin/abs"[..],
+            b"bin/host",
+            b"bin/up/lib/libc.so.6",
+            b"lib",
+        ] {
+            assert_eq!(index.resolve(p), root.resolve(p), "{p:?}");
+        }
+        assert_eq!(
+            index.children(b"bin"),
+            [&b"abs"[..], b"hard", b"host", b"text", b"up"]
+        );
+        assert_eq!(index.children(b""), [&b"bin"[..], b"lib"]);
+        assert!(index.children(b"lib/libc.so.6").is_empty());
 
         // Absolute host targets are re-rooted: bin/host names <root>/<outside...>/secret,
         // which does not exist inside the root.
