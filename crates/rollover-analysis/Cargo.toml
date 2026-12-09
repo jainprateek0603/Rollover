@@ -16,3 +16,7 @@ rollover-model.workspace = true
 rollover-fs.workspace = true
 rollover-elf.workspace = true
 rollover-kb.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

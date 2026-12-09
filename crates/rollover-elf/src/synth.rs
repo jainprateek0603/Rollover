@@ -36,6 +36,8 @@ pub struct SynthElf {
     pub symtab: bool,
     /// Omit `PT_DYNAMIC` (a static executable).
     pub no_dynamic: bool,
+    /// Contents of a `.modinfo` section (kernel modules); needs `sections`.
+    pub modinfo: Option<Vec<u8>>,
     /// Bytes appended at the end (to make otherwise equal files differ).
     pub trailer: Vec<u8>,
 }
@@ -59,6 +61,7 @@ impl Default for SynthElf {
             sections: true,
             symtab: false,
             no_dynamic: false,
+            modinfo: None,
             trailer: Vec::new(),
         }
     }
@@ -354,6 +357,11 @@ impl SynthElf {
             let n_rodata = shstr.add(b".rodata");
             let n_shstr = shstr.add(b".shstrtab");
             let n_symtab = shstr.add(b".symtab");
+            let n_modinfo = shstr.add(b".modinfo");
+            let modinfo_off = w.buf.len();
+            if let Some(m) = &self.modinfo {
+                w.buf.extend_from_slice(m);
+            }
             let shstr_off = w.buf.len();
             w.buf.extend_from_slice(&shstr.0);
             w.align(8);
@@ -377,7 +385,11 @@ impl SynthElf {
             shstrndx = 2;
             if self.symtab {
                 sh(&mut w, n_symtab, 2, 0, 0);
-                shnum = 4;
+                shnum += 1;
+            }
+            if let Some(m) = &self.modinfo {
+                sh(&mut w, n_modinfo, 1, modinfo_off, m.len());
+                shnum += 1;
             }
         }
         w.buf.extend_from_slice(&self.trailer);

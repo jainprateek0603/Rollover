@@ -327,6 +327,8 @@ pub enum UnknownReason {
     UnknownAbi,
     /// The file could not be parsed.
     ParseError,
+    /// Not a user-space program or library (kernel module, relocatable object, core file).
+    NotUserland,
 }
 
 /// Category of a legacy time symbol (data/time-symbols.toml), ordered by severity.
@@ -453,6 +455,8 @@ pub struct RuleInfo {
     pub remediation: Option<&'static str>,
     /// Known false positives and negatives.
     pub limits: Option<&'static str>,
+    /// Release that ships the rule (`v0.1` for this milestone's rules).
+    pub ships_in: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

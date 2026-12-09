@@ -1,0 +1,421 @@
+//! Pipeline tests on synthetic root file systems built from `rollover_elf::synth`.
+
+use std::path::PathBuf;
+
+use rollover_elf::synth::{SynthElf, SynthImport};
+use rollover_kb::Kb;
+use rollover_model::{ObjectReport, Report, Status, TimeAbi};
+
+use super::*;
+
+struct Tree(PathBuf);
+
+impl Tree {
+    fn new(tag: &str) -> Tree {
+        let d = std::env::temp_dir().join(format!("rollover-an-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Tree(d)
+    }
+    fn put(&self, rel: &str, data: &[u8]) -> &Self {
+        let p = self.0.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, data).unwrap();
+        self
+    }
+    fn link(&self, rel: &str, target: &str) -> &Self {
+        let p = self.0.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(target, p).unwrap();
+        self
+    }
+    fn scan(&self) -> Report {
+        let kb = Kb::embedded().unwrap();
+        scan(
+            &self.0,
+            &kb,
+            &ScanOptions {
+                reproducible: true,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn g(name: &str, ver: &str) -> SynthImport {
+    (
+        name.as_bytes().to_vec(),
+        Some((ver.as_bytes().to_vec(), b"libc.so.6".to_vec())),
+    )
+}
+
+fn plain(name: &str) -> SynthImport {
+    (name.as_bytes().to_vec(), None)
+}
+
+fn glibc_lib(highest: &str, time64: bool) -> Vec<u8> {
+    let mut exports = vec![
+        (b"time".to_vec(), Some(b"GLIBC_2.4".to_vec())),
+        (
+            b"__libc_start_main".to_vec(),
+            Some(highest.as_bytes().to_vec()),
+        ),
+    ];
+    if time64 {
+        exports.push((b"__clock_gettime64".to_vec(), Some(b"GLIBC_2.34".to_vec())));
+    }
+    SynthElf {
+        interp: None,
+        needed: vec![],
+        flags_1: 0,
+        soname: Some(b"libc.so.6".to_vec()),
+        exports,
+        ..SynthElf::default()
+    }
+    .build()
+}
+
+fn prog(imports: Vec<SynthImport>, rodata: &[u8]) -> Vec<u8> {
+    SynthElf {
+        imports,
+        rodata: rodata.to_vec(),
+        ..SynthElf::default()
+    }
+    .build()
+}
+
+fn obj<'a>(r: &'a Report, path: &str) -> &'a ObjectReport {
+    r.objects
+        .iter()
+        .find(|o| o.path.text == path)
+        .unwrap_or_else(|| panic!("{path} not in report"))
+}
+
+fn rules(o: &ObjectReport) -> Vec<&str> {
+    o.findings.iter().map(|f| f.rule).collect()
+}
+
+fn system_rules(r: &Report) -> Vec<&str> {
+    r.findings.iter().map(|f| f.rule).collect()
+}
+
+#[test]
+fn glibc_dual_abi_classification() {
+    let t = Tree::new("glibc");
+    t.put("lib/libc.so.6", &glibc_lib("GLIBC_2.39", true))
+        .put(
+            "bin/time32",
+            &prog(
+                vec![g("time", "GLIBC_2.4"), g("localtime", "GLIBC_2.4")],
+                b"",
+            ),
+        )
+        .put("bin/time64", &prog(vec![g("__time64", "GLIBC_2.34")], b""))
+        .put(
+            "bin/mixed",
+            &prog(
+                vec![g("time", "GLIBC_2.4"), g("__time64", "GLIBC_2.34")],
+                b"",
+            ),
+        )
+        .put(
+            "bin/deadline",
+            &prog(vec![g("sem_timedwait", "GLIBC_2.34")], b""),
+        )
+        .put("bin/abionly", &prog(vec![g("ioctl", "GLIBC_2.4")], b""))
+        .put(
+            "bin/dlsym",
+            &prog(vec![g("dlsym", "GLIBC_2.34")], b"clock_gettime"),
+        )
+        .put("bin/none", &prog(vec![g("puts", "GLIBC_2.4")], b""))
+        .put(
+            "bin/notlibc",
+            &prog(vec![g("puts", "GLIBC_2.4"), plain("time")], b""),
+        )
+        .put(
+            "bin/static",
+            &SynthElf {
+                e_type: 2,
+                interp: None,
+                needed: vec![],
+                no_dynamic: true,
+                ..SynthElf::default()
+            }
+            .build(),
+        )
+        .put("etc/motd", b"not an ELF file");
+    let r = t.scan();
+    let o = obj(&r, "bin/time32");
+    assert_eq!((o.time_abi, o.status), (TimeAbi::Time32, Status::AtRisk));
+    assert_eq!(rules(o), ["RO-ABI-001"]);
+    assert!(
+        o.findings[0]
+            .failure_mode
+            .as_ref()
+            .unwrap()
+            .contains("glibc 2.39")
+    );
+    assert_eq!(obj(&r, "bin/time64").time_abi, TimeAbi::Time64);
+    assert_eq!(obj(&r, "bin/time64").status, Status::NoIssueFound);
+    assert_eq!(rules(obj(&r, "bin/mixed")), ["RO-ABI-001", "RO-ABI-007"]);
+    assert_eq!(obj(&r, "bin/mixed").time_abi, TimeAbi::Mixed);
+    // A legacy symbol with a GLIBC_2.34 version is still legacy (sem_timedwait).
+    assert_eq!(rules(obj(&r, "bin/deadline")), ["RO-ABI-002"]);
+    assert_eq!(rules(obj(&r, "bin/abionly")), ["RO-ABI-006"]);
+    assert_eq!(obj(&r, "bin/abionly").status, Status::NoIssueFound);
+    let d = obj(&r, "bin/dlsym");
+    assert_eq!(
+        (d.time_abi, d.status),
+        (TimeAbi::NoneObserved, Status::Review)
+    );
+    assert_eq!(rules(d), ["RO-ABI-010"]);
+    assert_eq!(obj(&r, "bin/none").time_abi, TimeAbi::NoneObserved);
+    // Unversioned `time` in a glibc program is not bound to the C library.
+    let n = obj(&r, "bin/notlibc");
+    assert_eq!(n.time_abi, TimeAbi::NoneObserved);
+    let s = obj(&r, "bin/static");
+    assert_eq!(
+        (s.time_abi, s.status),
+        (TimeAbi::Unknown, Status::NotAnalysable)
+    );
+    assert_eq!(rules(s), ["RO-ABI-011"]);
+    assert_eq!(r.system.libc.len(), 1);
+    assert_eq!(r.system.libc[0].version.as_deref(), Some("2.39"));
+    assert_eq!(r.system.libc[0].time64_capable, Some(true));
+    assert_eq!(system_rules(&r), ["RO-META-002"]);
+    assert_eq!(r.statistics.elf_files, 10);
+}
+
+#[test]
+fn old_glibc_and_guarded_fallback() {
+    let t = Tree::new("oldglibc");
+    let rust = prog(vec![g("clock_gettime", "GLIBC_2.4")], b"__clock_gettime64");
+    t.put("lib/libc.so.6", &glibc_lib("GLIBC_2.28", false))
+        .put("bin/rusty", &rust);
+    let r = t.scan();
+    assert_eq!(system_rules(&r), ["RO-LIB-001", "RO-META-002"]);
+    let o = obj(&r, "bin/rusty");
+    assert_eq!(rules(o), ["RO-ABI-012"]);
+    assert_eq!(o.time_abi, TimeAbi::Time64);
+    assert_eq!(o.status, Status::AtRisk);
+
+    let t2 = Tree::new("newglibc");
+    t2.put("lib/libc.so.6", &glibc_lib("GLIBC_2.39", true))
+        .put("bin/rusty", &rust);
+    let r = t2.scan();
+    let o = obj(&r, "bin/rusty");
+    assert!(o.findings.is_empty());
+    assert_eq!(
+        (o.time_abi, o.status),
+        (TimeAbi::Time64, Status::NoIssueFound)
+    );
+}
+
+fn uclibc_tree(tag: &str, version: &str) -> Tree {
+    let t = Tree::new(tag);
+    let lib = SynthElf {
+        machine: 8,
+        flags: 0x5000_1007,
+        interp: None,
+        needed: vec![],
+        flags_1: 0,
+        soname: Some(b"libc.so.0".to_vec()),
+        exports: vec![(b"__uClibc_main".to_vec(), None), (b"time".to_vec(), None)],
+        ..SynthElf::default()
+    }
+    .build();
+    let p = |imports: Vec<SynthImport>| {
+        SynthElf {
+            machine: 8,
+            flags: 0x5000_1007,
+            interp: Some(b"/lib/ld-uClibc.so.0".to_vec()),
+            needed: vec![b"libc.so.0".to_vec()],
+            imports,
+            ..SynthElf::default()
+        }
+        .build()
+    };
+    t.put(&format!("lib/libuClibc-{version}.so"), &lib)
+        .link("lib/libc.so.0", &format!("libuClibc-{version}.so"))
+        .put(
+            "bin/clock",
+            &p(vec![plain("__uClibc_main"), plain("clock_gettime")]),
+        )
+        .put(
+            "bin/ioctl",
+            &p(vec![plain("__uClibc_main"), plain("ioctl")]),
+        );
+    t
+}
+
+#[test]
+fn uclibc_ng_by_library_version() {
+    let r = uclibc_tree("uc-old", "1.0.43").scan();
+    assert_eq!(system_rules(&r), ["RO-LIB-001", "RO-META-002"]);
+    let o = obj(&r, "bin/clock");
+    assert_eq!((o.time_abi, o.status), (TimeAbi::Time32, Status::AtRisk));
+    assert_eq!(rules(o), ["RO-ABI-009"]);
+    // ioctl is not a time symbol on uClibc-ng: time32 object without a finding.
+    let o = obj(&r, "bin/ioctl");
+    assert_eq!(
+        (o.time_abi, o.status),
+        (TimeAbi::Time32, Status::NoIssueFound)
+    );
+
+    let r = uclibc_tree("uc-new", "1.0.50").scan();
+    assert_eq!(system_rules(&r), ["RO-META-002"]);
+    let o = obj(&r, "bin/clock");
+    assert_eq!(
+        (o.time_abi, o.status),
+        (TimeAbi::Unknown, Status::NotAnalysable)
+    );
+    assert_eq!(
+        o.unknown_reason,
+        Some(rollover_model::UnknownReason::UclibcTime64State)
+    );
+}
+
+#[test]
+fn musl_without_time64_entry_points() {
+    let t = Tree::new("musl-old");
+    let lib = SynthElf {
+        interp: None,
+        needed: vec![],
+        flags_1: 0,
+        exports: vec![
+            (b"__libc_start_main".to_vec(), None),
+            (b"time".to_vec(), None),
+        ],
+        ..SynthElf::default()
+    }
+    .build();
+    let p = SynthElf {
+        interp: Some(b"/lib/ld-musl-armhf.so.1".to_vec()),
+        needed: vec![b"libc.so".to_vec()],
+        imports: vec![plain("time"), plain("ioctl")],
+        ..SynthElf::default()
+    }
+    .build();
+    t.put("lib/libc.so", &lib)
+        .link("lib/ld-musl-armhf.so.1", "libc.so")
+        .put("bin/date", &p);
+    let r = t.scan();
+    assert_eq!(system_rules(&r), ["RO-LIB-001", "RO-META-002"]);
+    let o = obj(&r, "bin/date");
+    assert_eq!(rules(o), ["RO-ABI-001"]);
+    assert!(
+        o.findings[0]
+            .failure_mode
+            .as_ref()
+            .unwrap()
+            .contains("musl < 1.2.0")
+    );
+}
+
+#[test]
+fn baseline_kernel_and_hostile_names() {
+    let t = Tree::new("base");
+    let module = SynthElf {
+        e_type: 1,
+        interp: None,
+        needed: vec![],
+        no_dynamic: true,
+        modinfo: Some(b"license=GPL\0vermagic=4.14.180 SMP mod_unload ARMv7 \0".to_vec()),
+        ..SynthElf::default()
+    }
+    .build();
+    t.put(
+        "etc/os-release",
+        b"ID=debian\nVERSION_ID=\"12\"\nPRETTY_NAME=\"Debian GNU/Linux 12\"\n",
+    )
+    .put("lib/modules/4.14.180/kernel/x.ko", &module)
+    .put("bin/a\u{1b}[31m", &prog(vec![g("time", "GLIBC_2.4")], b""));
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let p = t.0.join(std::ffi::OsStr::from_bytes(b"bin/\xffbad"));
+        std::fs::write(p, prog(vec![g("time", "GLIBC_2.4")], b"x")).unwrap();
+    }
+    let r = t.scan();
+    assert_eq!(
+        system_rules(&r),
+        ["RO-KRN-001", "RO-BASE-001", "RO-META-002"]
+    );
+    assert_eq!(r.system.distro.as_ref().unwrap().id, "debian");
+    assert_eq!(r.system.kernel[0].version, "4.14.180");
+    let m = obj(&r, "lib/modules/4.14.180/kernel/x.ko");
+    assert_eq!(
+        (m.time_abi, m.status),
+        (TimeAbi::Unknown, Status::NotAnalysable)
+    );
+    let bad = r.objects.iter().find(|o| o.path.base64.is_some()).unwrap();
+    assert_eq!(bad.path.base64.as_deref(), Some("YmluL/9iYWQ="));
+}
+
+#[test]
+fn hard_links_and_copies_are_merged_and_output_is_deterministic() {
+    let t = Tree::new("dedupe");
+    let p = prog(vec![g("time", "GLIBC_2.4")], b"");
+    t.put("bin/busybox", &p).put("bin/copy", &p);
+    std::fs::hard_link(t.0.join("bin/busybox"), t.0.join("bin/ls")).unwrap();
+    let r = t.scan();
+    assert_eq!(r.objects.len(), 1);
+    let o = &r.objects[0];
+    assert_eq!(o.path.text, "bin/busybox");
+    let others: Vec<_> = o.same_content.iter().map(|p| p.text.as_str()).collect();
+    assert_eq!(others, ["bin/copy", "bin/ls"]);
+    assert_eq!((r.statistics.elf_files, r.statistics.unique_elf), (3, 1));
+    let a = serde_json::to_string(&t.scan()).unwrap();
+    let b = serde_json::to_string(&t.scan()).unwrap();
+    assert_eq!(a, b);
+}
+
+#[test]
+fn empty_input_and_single_file() {
+    let t = Tree::new("empty");
+    t.put("README", b"hello");
+    let r = t.scan();
+    assert_eq!(system_rules(&r), ["RO-META-001", "RO-META-002"]);
+    let t = Tree::new("single");
+    t.put("prog", &prog(vec![g("time", "GLIBC_2.4")], b""));
+    let kb = Kb::embedded().unwrap();
+    let r = scan(&t.0.join("prog"), &kb, &ScanOptions::default()).unwrap();
+    assert_eq!(r.objects.len(), 1);
+    assert_eq!(r.objects[0].time_abi, TimeAbi::Time32);
+    assert!(r.run.is_some());
+}
+
+#[test]
+fn corrupt_and_oversized_elf_become_issues() {
+    let t = Tree::new("issues");
+    t.put("bin/trunc", b"\x7fELF\x01\x01\x01")
+        .put("bin/big", &prog(vec![], &[b'a'; 4096]));
+    let kb = Kb::embedded().unwrap();
+    let r = scan(
+        &t.0,
+        &kb,
+        &ScanOptions {
+            max_file_size: 2048,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let kinds: Vec<_> = r
+        .issues
+        .iter()
+        .map(|i| (i.path.text.as_str(), i.kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("bin/big", rollover_model::IssueKind::TooLarge),
+            ("bin/trunc", rollover_model::IssueKind::ParseError)
+        ]
+    );
+}

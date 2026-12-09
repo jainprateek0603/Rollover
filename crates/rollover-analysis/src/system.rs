@@ -1,0 +1,359 @@
+//! System model: C library instances, which instance each object uses, distribution and
+//! kernel facts (docs/ARCHITECTURE.md 8.2 and 8.7).
+//!
+//! v0.1 identifies one instance per (C library, ABI) pair from the library files in the
+//! input; the loader search rules that pick between several instances arrive in v0.2.
+
+use std::collections::BTreeMap;
+
+use rollover_fs::SafeRoot;
+use rollover_kb::{Kb, Version};
+use rollover_model::{
+    ByteStr, Distro, ElfFacts, ElfKind, KernelFact, LibcFamily, PathText, TimeMode,
+};
+
+use crate::inventory::Object;
+
+/// A C library found in the input.
+#[derive(Clone, Debug)]
+pub struct Instance {
+    pub family: LibcFamily,
+    pub abi: String,
+    pub version: Option<Version>,
+    /// See [`rollover_model::LibcInstance::time64_capable`].
+    pub time64_capable: Option<bool>,
+    /// Index into the object list.
+    pub object: usize,
+    pub evidence: Vec<String>,
+    /// Other library files of the same family and ABI that were not chosen.
+    pub others: Vec<usize>,
+}
+
+fn basename(p: &[u8]) -> &[u8] {
+    p.rsplit(|&b| b == b'/').next().unwrap_or(p)
+}
+
+fn exports(f: &ElfFacts, name: &[u8]) -> bool {
+    f.exports.iter().any(|e| e.name.as_bytes() == name)
+}
+
+fn glibc_version(f: &ElfFacts) -> Option<Version> {
+    f.verdefs
+        .iter()
+        .filter_map(|v| {
+            std::str::from_utf8(v.as_bytes())
+                .ok()?
+                .strip_prefix("GLIBC_")
+        })
+        .filter_map(Version::parse)
+        .max()
+}
+
+/// uClibc-ng version from `libuClibc-<version>.so` or from the banner string
+/// `uClibc-ng release ... version <version>.` in the library.
+fn uclibc_version(o: &Object) -> (Option<Version>, Option<String>) {
+    for p in &o.paths {
+        let b = basename(p);
+        if let Some(v) = b
+            .strip_prefix(b"libuClibc-")
+            .and_then(|r| r.strip_suffix(b".so"))
+            .and_then(|v| std::str::from_utf8(v).ok())
+            .and_then(Version::parse)
+        {
+            return (
+                Some(v),
+                Some(format!("file name {}", String::from_utf8_lossy(b))),
+            );
+        }
+    }
+    for s in &o.facts.strings {
+        if s.text.starts_with("uClibc-ng release") {
+            if let Some(v) = s
+                .text
+                .split_whitespace()
+                .last()
+                .map(|w| w.trim_end_matches('.'))
+                .and_then(Version::parse)
+            {
+                return (Some(v), Some(format!("banner {:?}", s.text)));
+            }
+        }
+    }
+    (None, None)
+}
+
+/// Which C library a library file is, if it is one.
+fn library_family(f: &ElfFacts) -> Option<LibcFamily> {
+    if !matches!(f.kind, ElfKind::SharedLibrary | ElfKind::PieExecutable) {
+        return None;
+    }
+    if exports(f, b"__uClibc_main") {
+        return Some(LibcFamily::UclibcNg);
+    }
+    if f.soname
+        .as_ref()
+        .is_some_and(|s| s.as_bytes() == b"libc.so.6")
+        && glibc_version(f).is_some()
+    {
+        return Some(LibcFamily::Glibc);
+    }
+    if exports(f, b"__libc_init")
+        && f.soname
+            .as_ref()
+            .is_some_and(|s| s.as_bytes() == b"libc.so")
+    {
+        return Some(LibcFamily::Bionic);
+    }
+    let glibc_like = f
+        .verdefs
+        .iter()
+        .any(|v| v.as_bytes().starts_with(b"GLIBC_"));
+    if exports(f, b"__libc_start_main")
+        && !glibc_like
+        && f.soname.as_ref().is_none_or(|s| s.as_bytes() == b"libc.so")
+    {
+        return Some(LibcFamily::Musl);
+    }
+    None
+}
+
+/// Which C library an object uses, from its loader, needed libraries and imports.
+pub fn object_family(f: &ElfFacts, bionic_present: bool) -> Option<LibcFamily> {
+    if let Some(i) = &f.interp {
+        let b = basename(i.as_bytes());
+        if b.starts_with(b"ld-musl-") {
+            return Some(LibcFamily::Musl);
+        }
+        if b.starts_with(b"ld-uClibc") {
+            return Some(LibcFamily::UclibcNg);
+        }
+        if i.as_bytes().starts_with(b"/system/bin/linker") {
+            return Some(LibcFamily::Bionic);
+        }
+        if b.starts_with(b"ld-linux") || b == b"ld.so.1" || b.starts_with(b"ld64.so") {
+            return Some(LibcFamily::Glibc);
+        }
+    }
+    let needs = |n: &[u8]| f.needed.iter().any(|x| x.as_bytes() == n);
+    if f.imports.iter().any(|i| {
+        i.version
+            .as_ref()
+            .is_some_and(|v| v.as_bytes().starts_with(b"GLIBC_"))
+    }) || needs(b"libc.so.6")
+    {
+        return Some(LibcFamily::Glibc);
+    }
+    if f.imports
+        .iter()
+        .any(|i| i.name.as_bytes() == b"__uClibc_main")
+        || needs(b"libc.so.0")
+        || needs(b"libc.so.1")
+    {
+        return Some(LibcFamily::UclibcNg);
+    }
+    if f.imports
+        .iter()
+        .any(|i| i.name.as_bytes() == b"__libc_init")
+    {
+        return Some(LibcFamily::Bionic);
+    }
+    if needs(b"libc.so") {
+        return Some(if bionic_present {
+            LibcFamily::Bionic
+        } else {
+            LibcFamily::Musl
+        });
+    }
+    None
+}
+
+/// Finds the C library instances among the objects. `abi_of` gives each object's ABI id.
+pub fn find_instances(objects: &[Object], abi_of: &[Option<String>], kb: &Kb) -> Vec<Instance> {
+    let mut found: BTreeMap<(LibcFamily, String), Vec<usize>> = BTreeMap::new();
+    for (i, o) in objects.iter().enumerate() {
+        if let (Some(fam), Some(abi)) = (library_family(&o.facts), &abi_of[i]) {
+            found.entry((fam, abi.clone())).or_default().push(i);
+        }
+    }
+    let mut out = Vec::new();
+    for ((family, abi), mut idxs) in found {
+        // Prefer a library in a standard directory; objects are sorted by path.
+        idxs.sort_by_key(|&i| {
+            let p = &objects[i].paths[0];
+            let std_dir = [
+                &b"lib/"[..],
+                b"usr/lib/",
+                b"lib32/",
+                b"lib64/",
+                b"system/lib/",
+            ]
+            .iter()
+            .any(|d| p.starts_with(d) && !p[d.len()..].contains(&b'/'));
+            (!std_dir, i)
+        });
+        let object = idxs[0];
+        let o = &objects[object];
+        let mut evidence = Vec::new();
+        let since = kb
+            .libc_fact(family)
+            .and_then(|l| Version::parse(&l.time64_since));
+        let (version, time64_capable) = match family {
+            LibcFamily::Glibc => {
+                let v = glibc_version(&o.facts);
+                let cap = exports(&o.facts, b"__clock_gettime64");
+                if let Some(v) = &v {
+                    evidence.push(format!("highest version definition GLIBC_{v}"));
+                }
+                evidence.push(format!(
+                    "{} __clock_gettime64",
+                    if cap { "exports" } else { "does not export" }
+                ));
+                (v, Some(cap))
+            }
+            LibcFamily::Musl => {
+                let cap = exports(&o.facts, b"__clock_gettime64");
+                evidence.push(format!(
+                    "{} __clock_gettime64 ({} musl 1.2.0)",
+                    if cap { "exports" } else { "does not export" },
+                    if cap { "at least" } else { "older than" }
+                ));
+                (None, Some(cap))
+            }
+            LibcFamily::UclibcNg => {
+                let (v, how) = uclibc_version(o);
+                if let Some(h) = how {
+                    evidence.push(format!("version from {h}"));
+                }
+                let cap = match (&v, &since) {
+                    (Some(v), Some(s)) if v < s => {
+                        evidence.push(format!("older than {s}: no UCLIBC_USE_TIME64 switch"));
+                        Some(false)
+                    }
+                    _ => {
+                        evidence.push("UCLIBC_USE_TIME64 state not visible in the library".into());
+                        None
+                    }
+                };
+                (v, cap)
+            }
+            LibcFamily::Bionic => {
+                evidence.push("Bionic keeps 32-bit time_t on 32-bit ABIs".into());
+                (
+                    None,
+                    Some(kb.abis.iter().any(|a| a.id == abi && a.always64)),
+                )
+            }
+        };
+        // On ABIs where this C library has only 64-bit time_t there are no separate
+        // time64 entry points to look for.
+        let native64 = kb
+            .abis
+            .iter()
+            .find(|a| a.id == abi)
+            .is_some_and(|a| matches!(a.mode(family), TimeMode::Always64 | TimeMode::Single64));
+        let time64_capable = if native64 {
+            evidence.push(format!("64-bit time_t only on ABI {abi}"));
+            Some(true)
+        } else {
+            time64_capable
+        };
+        out.push(Instance {
+            family,
+            abi,
+            version,
+            time64_capable,
+            object,
+            evidence,
+            others: idxs[1..].to_vec(),
+        });
+    }
+    out
+}
+
+fn read_kv(root: &SafeRoot, path: &[u8]) -> Option<(Vec<u8>, BTreeMap<String, String>)> {
+    let rel = root.resolve(path).ok()?;
+    let data = root.read_regular(&rel, 64 << 10).ok()?;
+    let text = String::from_utf8_lossy(&data);
+    let mut m = BTreeMap::new();
+    for line in text.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            let v = v.trim().trim_matches(|c| c == '"' || c == '\'');
+            m.insert(k.trim().to_owned(), v.to_owned());
+        }
+    }
+    Some((rel, m))
+}
+
+/// Distribution from os-release, OpenWrt's release file or Android's build.prop.
+pub fn distro(root: &SafeRoot) -> Option<Distro> {
+    for p in [&b"etc/os-release"[..], b"usr/lib/os-release"] {
+        if let Some((rel, kv)) = read_kv(root, p) {
+            if let Some(id) = kv.get("ID") {
+                return Some(Distro {
+                    id: id.to_ascii_lowercase(),
+                    version_id: kv.get("VERSION_ID").cloned(),
+                    pretty_name: kv.get("PRETTY_NAME").cloned(),
+                    source: PathText::from_bytes(&rel),
+                });
+            }
+        }
+    }
+    if let Some((rel, kv)) = read_kv(root, b"etc/openwrt_release") {
+        if kv
+            .get("DISTRIB_ID")
+            .is_some_and(|d| d.eq_ignore_ascii_case("openwrt"))
+        {
+            return Some(Distro {
+                id: "openwrt".into(),
+                version_id: kv.get("DISTRIB_RELEASE").cloned(),
+                pretty_name: kv.get("DISTRIB_DESCRIPTION").cloned(),
+                source: PathText::from_bytes(&rel),
+            });
+        }
+    }
+    for p in [&b"system/build.prop"[..], b"build.prop"] {
+        if let Some((rel, kv)) = read_kv(root, p) {
+            if let Some(v) = kv.get("ro.build.version.release") {
+                return Some(Distro {
+                    id: "android".into(),
+                    version_id: Some(v.clone()),
+                    pretty_name: kv.get("ro.build.display.id").cloned(),
+                    source: PathText::from_bytes(&rel),
+                });
+            }
+        }
+    }
+    None
+}
+
+/// Kernel versions from kernel-module `vermagic` strings (first word).
+pub fn kernels(objects: &[Object]) -> Vec<KernelFact> {
+    let mut seen: BTreeMap<(String, u8), KernelFact> = BTreeMap::new();
+    for o in objects {
+        let (ElfKind::KernelModule, Some(vm)) = (o.facts.kind, &o.facts.modinfo_vermagic) else {
+            continue;
+        };
+        let Some(v) = vm.split_whitespace().next() else {
+            continue;
+        };
+        seen.entry((v.to_owned(), o.facts.class.bits()))
+            .or_insert_with(|| KernelFact {
+                version: v.to_owned(),
+                class: o.facts.class,
+                source: PathText::from_bytes(&o.paths[0]),
+            });
+    }
+    seen.into_values().collect()
+}
+
+/// Leading numeric part of a kernel release ("5.10.0-21-armmp" -> 5.10.0).
+pub fn kernel_version(release: &str) -> Option<Version> {
+    let end = release
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(release.len());
+    Version::parse(release[..end].trim_end_matches('.'))
+}
+
+pub fn lossy(b: &ByteStr) -> String {
+    b.lossy().into_owned()
+}

@@ -1,0 +1,540 @@
+//! Rule metadata (docs/RULES.md), used by findings and by `rollover explain`.
+
+use rollover_model::{Confidence as C, Risk as R, Rollover as D, RuleInfo};
+
+const REBUILD: &str = "Rebuild with -D_TIME_BITS=64 -D_FILE_OFFSET_BITS=64 (glibc >= 2.34), against musl >= 1.2.0, or with uClibc-ng >= 1.0.46 and UCLIBC_USE_TIME64=y; for Bionic, move to a 64-bit ABI. Rebuilding changes the ABI of libraries that expose time_t: rebuild their users together.";
+const DEAD_CODE: &str = "False positives: imports that are never called (dead code). False negatives: time kept in custom 32-bit fields; calls through dlopen()ed libraries.";
+
+const fn rule(
+    id: &'static str,
+    title: &'static str,
+    risk: R,
+    confidence: Option<C>,
+    rollover: Option<D>,
+    trigger: &'static str,
+    ships_in: &'static str,
+) -> RuleInfo {
+    RuleInfo {
+        id,
+        title,
+        risk,
+        confidence,
+        rollover,
+        trigger,
+        failure_mode: None,
+        remediation: None,
+        limits: None,
+        ships_in,
+    }
+}
+
+const fn with(
+    mut r: RuleInfo,
+    failure_mode: Option<&'static str>,
+    remediation: Option<&'static str>,
+    limits: Option<&'static str>,
+) -> RuleInfo {
+    r.failure_mode = failure_mode;
+    r.remediation = remediation;
+    r.limits = limits;
+    r
+}
+
+/// Every rule of docs/RULES.md, in catalogue order.
+pub const RULES: &[RuleInfo] = &[
+    with(
+        rule(
+            "RO-ABI-001",
+            "32-bit time_t object reads or sets the wall clock",
+            R::High,
+            Some(C::High),
+            Some(D::Unix2038),
+            "Time32 object imports wallclock-read or wallclock-set symbols (time, gettimeofday, clock_gettime, settimeofday, clock_settime, adjtimex).",
+            "v0.1",
+        ),
+        Some(
+            "After 2038-01-19 the call fails with EOVERFLOW (glibc >= 2.34, musl >= 1.2) or returns a wrapped 1901 value (older C libraries); setting the time fails, so NTP synchronisation breaks.",
+        ),
+        Some(REBUILD),
+        Some(DEAD_CODE),
+    ),
+    with(
+        rule(
+            "RO-ABI-002",
+            "32-bit time_t object waits on absolute deadlines",
+            R::High,
+            Some(C::High),
+            Some(D::Unix2038),
+            "Time32 object imports deadline symbols (pthread_cond_timedwait, sem_timedwait, mq_timedsend, clock_nanosleep, ...).",
+            "v0.1",
+        ),
+        Some(
+            "Absolute timeouts past 2038 cannot be expressed: waits return at once (busy loops) or never.",
+        ),
+        Some(REBUILD),
+        Some(DEAD_CODE),
+    ),
+    with(
+        rule(
+            "RO-ABI-003",
+            "32-bit time_t object converts calendar time",
+            R::Medium,
+            Some(C::High),
+            Some(D::Unix2038),
+            "Time32 object imports conversion symbols (localtime, mktime, gmtime, ...).",
+            "v0.1",
+        ),
+        Some("Dates past 2038 are wrong in logs, user interfaces and schedules."),
+        Some(REBUILD),
+        Some(DEAD_CODE),
+    ),
+    with(
+        rule(
+            "RO-ABI-004",
+            "32-bit time_t object uses file times",
+            R::Medium,
+            Some(C::High),
+            Some(D::Unix2038),
+            "Time32 object imports file-time symbols (stat, utimensat, glob, fts, ...).",
+            "v0.1",
+        ),
+        Some(
+            "File times past 2038 cannot be read or set (EOVERFLOW or wrapped values); make-style logic breaks.",
+        ),
+        Some(REBUILD),
+        Some(DEAD_CODE),
+    ),
+    with(
+        rule(
+            "RO-ABI-005",
+            "32-bit time_t object uses relative timeouts or usage data only",
+            R::Low,
+            Some(C::High),
+            Some(D::Unix2038),
+            "Time32 object imports only interval, usage or ipc-metadata symbols.",
+            "v0.1",
+        ),
+        Some(
+            "Relative timeouts are mostly unaffected; usage and IPC timestamps are wrong after 2038.",
+        ),
+        Some(REBUILD),
+        Some(DEAD_CODE),
+    ),
+    with(
+        rule(
+            "RO-ABI-006",
+            "Object compiled with 32-bit time_t, no time calls seen",
+            R::Info,
+            Some(C::High),
+            None,
+            "Object imports only abi-only symbols (ioctl, fcntl, setsockopt, ...) in their 32-bit time_t form.",
+            "v0.1",
+        ),
+        Some(
+            "None by itself; marks the object as compiled with 32-bit time_t for ABI-mixing checks.",
+        ),
+        None,
+        None,
+    ),
+    with(
+        rule(
+            "RO-ABI-007",
+            "Object mixes 32-bit and 64-bit time entry points",
+            R::Medium,
+            Some(C::High),
+            Some(D::Unix2038),
+            "Object imports legacy and time64 variants together (Mixed): parts were compiled with different time_t widths.",
+            "v0.1",
+        ),
+        Some(
+            "The legacy parts fail after 2038; structures exchanged between the parts can be misread today.",
+        ),
+        Some(REBUILD),
+        None,
+    ),
+    with(
+        rule(
+            "RO-ABI-008",
+            "32-bit Bionic object uses time",
+            R::High,
+            Some(C::High),
+            Some(D::Unix2038),
+            "32-bit Bionic (Android) object with any time import: time_t is 32-bit on 32-bit Android.",
+            "v0.1",
+        ),
+        Some("Wall-clock reads and conversions overflow in 2038."),
+        Some("Move to a 64-bit ABI (arm64, x86-64)."),
+        None,
+    ),
+    with(
+        rule(
+            "RO-ABI-009",
+            "Object linked to a 32-bit time_t uClibc-ng",
+            R::High,
+            Some(C::Medium),
+            Some(D::Unix2038),
+            "Object linked to a uClibc-ng instance that is time32 (version < 1.0.46, or UCLIBC_USE_TIME64 off) and importing time symbols.",
+            "v0.1",
+        ),
+        Some(
+            "The whole C library uses 32-bit time_t: wall-clock reads, deadlines, conversions and file times fail after 2038.",
+        ),
+        Some(
+            "Upgrade to uClibc-ng >= 1.0.46 built with UCLIBC_USE_TIME64=y and rebuild every program.",
+        ),
+        Some(
+            "Symbol names carry no time_t information on uClibc-ng; the verdict rests on the library's version.",
+        ),
+    ),
+    with(
+        rule(
+            "RO-ABI-010",
+            "Time function looked up by name at run time",
+            R::Medium,
+            Some(C::Low),
+            Some(D::Unix2038),
+            "dlsym is imported and a legacy time-symbol name is present as a string, on a dual or redirect ABI.",
+            "v0.1",
+        ),
+        Some(
+            "dlsym(\"clock_gettime\") returns the legacy 32-bit entry point whatever the caller's time_t; a caller with 64-bit time_t then also misreads the structure.",
+        ),
+        Some(
+            "Look up the time64 name (for example __clock_gettime64) or call the function directly.",
+        ),
+        Some("The string may be unrelated to a dlsym call."),
+    ),
+    with(
+        rule(
+            "RO-ABI-011",
+            "Static binary: not analysable in v0.1",
+            R::Info,
+            None,
+            None,
+            "Statically linked binary with no recognised language runtime; static-binary heuristics arrive in v0.5.",
+            "v0.1",
+        ),
+        None,
+        None,
+        None,
+    ),
+    with(
+        rule(
+            "RO-ABI-012",
+            "Guarded time64 fallback runs on this C library",
+            R::High,
+            Some(C::Medium),
+            Some(D::Unix2038),
+            "Legacy clock_gettime plus a run-time lookup of __clock_gettime64 (Rust std), but the C library lacks __clock_gettime64, so the 32-bit fallback runs.",
+            "v0.1",
+        ),
+        Some("The program uses the 32-bit clock_gettime and fails after 2038."),
+        Some("Upgrade the C library (glibc >= 2.34, musl >= 1.2.0)."),
+        None,
+    ),
+    with(
+        rule(
+            "RO-LIB-001",
+            "C library has no time64 entry points",
+            R::High,
+            Some(C::High),
+            Some(D::Unix2038),
+            "The root file system's C library cannot serve 64-bit time_t: glibc < 2.34 on a dual ABI, musl < 1.2.0 on a redirect ABI, uClibc-ng < 1.0.46.",
+            "v0.1",
+        ),
+        Some("No program on this C library can be fixed without upgrading the C library first."),
+        Some("Upgrade the C library, then rebuild the programs with 64-bit time_t."),
+        None,
+    ),
+    rule(
+        "RO-LIB-002",
+        "Mixed-ABI library edge",
+        R::Medium,
+        Some(C::Low),
+        Some(D::AlreadyNow),
+        "A Time64 object binds non-libc symbols from a Time32 library, or the reverse.",
+        "v0.2",
+    ),
+    rule(
+        "RO-LIB-003",
+        "Inherited exposure from a library",
+        R::Low,
+        Some(C::Low),
+        Some(D::Unix2038),
+        "Object depends on a library with High findings.",
+        "v0.2",
+    ),
+    with(
+        rule(
+            "RO-RT-001",
+            "Go on a 32-bit port: file times and time setting break",
+            R::Medium,
+            Some(C::Medium),
+            Some(D::Unix2038),
+            "Go binary for linux/386, arm, mips or mipsle: syscall.Timespec is int32.",
+            "v0.1",
+        ),
+        Some("File times past 2038 and time-setting calls break (golang/go#60248)."),
+        Some("Move to a 64-bit port, or follow golang/go#60248."),
+        Some(
+            "Behaviour is tied to the Go version; the knowledge base records the versions checked.",
+        ),
+    ),
+    with(
+        rule(
+            "RO-RT-002",
+            "Go on a 32-bit port: wall clock valid until 2106",
+            R::Info,
+            Some(C::Medium),
+            Some(D::Unix2106),
+            "Same ports: runtime.walltime zero-extends 32-bit seconds from the kernel.",
+            "v0.1",
+        ),
+        Some(
+            "time.Now() stays correct until 2106-02-07 because the kernel truncates rather than fails.",
+        ),
+        None,
+        None,
+    ),
+    with(
+        rule(
+            "RO-KRN-001",
+            "32-bit kernel older than 5.1",
+            R::High,
+            Some(C::High),
+            Some(D::Unix2038),
+            "A 32-bit kernel older than Linux 5.1 (from kernel module vermagic): no time64 system calls.",
+            "v0.1",
+        ),
+        Some("The whole system fails in 2038; time64 userland cannot run on it."),
+        Some("Kernel 5.6 or later (prefer a maintained LTS)."),
+        None,
+    ),
+    with(
+        rule(
+            "RO-KRN-002",
+            "32-bit kernel 5.1-5.5",
+            R::Medium,
+            Some(C::Medium),
+            Some(D::Unix2038),
+            "A 32-bit kernel from Linux 5.1 to 5.5 (from kernel module vermagic): time64 support incomplete.",
+            "v0.1",
+        ),
+        None,
+        Some("Kernel 5.6 or later (prefer a maintained LTS)."),
+        None,
+    ),
+    rule(
+        "RO-KRN-003",
+        "CONFIG_COMPAT_32BIT_TIME=n with time32 objects",
+        R::High,
+        Some(C::High),
+        Some(D::AlreadyNow),
+        "Kernel built without the legacy time calls while time32 objects exist: they fail with ENOSYS now.",
+        "v0.3",
+    ),
+    rule(
+        "RO-FS-001",
+        "ext2/3/4 with 128-byte inodes",
+        R::Medium,
+        Some(C::High),
+        Some(D::Unix2038),
+        "ext2/3/4 image with 128-byte inodes.",
+        "v0.3",
+    ),
+    rule(
+        "RO-FS-002",
+        "XFS without bigtime",
+        R::Medium,
+        Some(C::High),
+        Some(D::Unix2038),
+        "XFS image without bigtime.",
+        "v0.3",
+    ),
+    rule(
+        "RO-FS-003",
+        "File system limited to 2106/2107",
+        R::Info,
+        Some(C::High),
+        Some(D::Unix2106),
+        "squashfs, jffs2, FAT or exFAT.",
+        "v0.3",
+    ),
+    rule(
+        "RO-FS-004",
+        "Old mke2fs",
+        R::Low,
+        Some(C::Medium),
+        Some(D::Unix2038),
+        "mke2fs from e2fsprogs < 1.46.4 in the image.",
+        "v0.3",
+    ),
+    rule(
+        "RO-TZ-001",
+        "TZif version 1 only",
+        R::Medium,
+        Some(C::High),
+        Some(D::Unix2038),
+        "Zoneinfo files are TZif version 1 only: no rules after 2037.",
+        "v0.3",
+    ),
+    rule(
+        "RO-UTMP-001",
+        "32-bit utmp/lastlog times",
+        R::Low,
+        Some(C::Medium),
+        Some(D::Unix2038),
+        "glibc < 2.40 with 32-bit signed utmp/lastlog times and utmp users.",
+        "after research item 6",
+    ),
+    rule(
+        "RO-NTP-001",
+        "BusyBox ntpd before 1.37.0",
+        R::High,
+        Some(C::High),
+        Some(D::Ntp2036),
+        "BusyBox < 1.37.0 with the ntpd applet (era 0 assumed).",
+        "v0.3",
+    ),
+    rule(
+        "RO-NTP-002",
+        "NTP offset constant without era handling",
+        R::Low,
+        Some(C::Low),
+        Some(D::Ntp2036),
+        "NTP offset constant present, no known era handling (heuristic).",
+        "v0.5",
+    ),
+    rule(
+        "RO-GPS-001",
+        "GPS time consumer",
+        R::Info,
+        Some(C::Medium),
+        Some(D::Wnro2038),
+        "GPS time consumer present (gpsd, NTP refclock, ts2phc).",
+        "v0.5",
+    ),
+    rule(
+        "RO-GPS-002",
+        "gpsd 3.20-3.22",
+        R::Medium,
+        Some(C::High),
+        Some(D::AlreadyNow),
+        "gpsd 3.20-3.22 (jumped back 1024 weeks in October 2021).",
+        "v0.3",
+    ),
+    rule(
+        "RO-DYN-001",
+        "epoch probe failed",
+        R::High,
+        Some(C::High),
+        Some(D::Unix2038),
+        "date -u -d @2147483648 does not print 2038.",
+        "v0.4",
+    ),
+    rule(
+        "RO-DYN-002",
+        "clock probe failed",
+        R::High,
+        Some(C::High),
+        Some(D::Unix2038),
+        "Wrong time read after shifting the clock past 2038.",
+        "v0.4",
+    ),
+    rule(
+        "RO-DYN-003",
+        "filetime probe failed",
+        R::Medium,
+        Some(C::High),
+        Some(D::Unix2038),
+        "Timestamp past 2038 not stored or read back.",
+        "v0.4",
+    ),
+    rule(
+        "RO-DYN-004",
+        "ntp probe failed",
+        R::High,
+        Some(C::High),
+        Some(D::Ntp2036),
+        "NTP client sets a time outside era 1.",
+        "v0.4",
+    ),
+    rule(
+        "RO-DYN-005",
+        "bin probe differs",
+        R::Low,
+        Some(C::Low),
+        Some(D::Unix2038),
+        "Output or exit status differs between 2037 and 2039.",
+        "v0.4",
+    ),
+    with(
+        rule(
+            "RO-BASE-001",
+            "Distribution baseline implies 32-bit time_t",
+            R::Info,
+            Some(C::Low),
+            Some(D::Unix2038),
+            "Distribution or build system implies a 32-bit time_t userland: OpenWrt <= 21.02, Debian <= 12 on 32-bit, Debian i386, Ubuntu armhf <= 23.10, Android 32-bit.",
+            "v0.1",
+        ),
+        None,
+        None,
+        Some("A baseline sets expectations only; vendor firmware mixes old and new binaries."),
+    ),
+    rule(
+        "RO-META-001",
+        "Not Linux ELF userland",
+        R::Info,
+        None,
+        None,
+        "The input or part of it is not Linux ELF userland (no ELF files, unknown machine, kernel or relocatable objects).",
+        "v0.1",
+    ),
+    with(
+        rule(
+            "RO-META-002",
+            "Blind spots of static analysis",
+            R::Info,
+            None,
+            None,
+            "Always reported: what static analysis of imports cannot see.",
+            "v0.1",
+        ),
+        None,
+        None,
+        Some(
+            "Not visible: functions reached through dlopen() or LD_PRELOAD; time kept in custom 32-bit storage; far-future arithmetic (for example certificate validity or 'now + 20 years'); 32-bit time fields in protocols and file formats.",
+        ),
+    ),
+];
+
+/// Looks up a rule by ID (case-insensitive).
+pub fn rule_info(id: &str) -> Option<&'static RuleInfo> {
+    RULES.iter().find(|r| r.id.eq_ignore_ascii_case(id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_unique_and_documented() {
+        let rules_md = include_str!("../../../docs/RULES.md");
+        let mut seen = std::collections::HashSet::new();
+        for r in RULES {
+            assert!(seen.insert(r.id), "duplicate {}", r.id);
+            assert!(
+                rules_md.contains(&format!("| {} |", r.id)),
+                "{} not in RULES.md",
+                r.id
+            );
+        }
+        // Every rule in RULES.md is in the catalogue.
+        for line in rules_md.lines().filter(|l| l.starts_with("| RO-")) {
+            let id = line.split('|').nth(1).unwrap().trim();
+            assert!(rule_info(id).is_some(), "{id} missing from the catalogue");
+        }
+        assert_eq!(rule_info("ro-abi-001").unwrap().id, "RO-ABI-001");
+    }
+}
