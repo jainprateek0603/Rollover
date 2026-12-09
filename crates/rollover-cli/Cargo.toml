@@ -19,6 +19,8 @@ rollover-kb.workspace = true
 rollover-analysis.workspace = true
 rollover-report.workspace = true
 clap.workspace = true
+rayon.workspace = true
+serde_json.workspace = true
 
 [[bin]]
 name = "rollover"

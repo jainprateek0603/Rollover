@@ -269,6 +269,7 @@ dependencies = [
  "rollover-fs",
  "rollover-kb",
  "rollover-model",
+ "serde_json",
 ]
 
 [[package]]
