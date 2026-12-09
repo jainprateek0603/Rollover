@@ -1,7 +1,7 @@
 # Status
 
 Last updated: 2026-12-09, end of milestone **M2 - Linking and reports (v0.2)** (branch
-`m2-linking-reports`).
+`m2-linking-reports`, pull request #4).
 
 ## Done in M2
 
@@ -66,9 +66,28 @@ unknown rate 58.7 %; no time32 wall-clock probe `no-issue-found`; static probes
 `not-analysable`; uClibc-ng 1.0.43 flagged, 1.0.50 `unknown`).
 Performance: synthetic tree (10,000 files, 2,000 ELF objects, now with linking) in 1.9 s
 with `--jobs 4`, 7.1 s with `--jobs 1`, peak RSS 25 MiB.
-fmt, clippy `-D warnings`, MSRV 1.85 check, cargo-deny and `tools/check-deps.py` pass
-locally; cargo-audit was not installed here (CI runs it). Fuzz smoke runs (60 s each, all
-four targets) found no crash; `loader_config` has not had a 1-hour run.
+All CI jobs pass locally (table below); `loader_config` has not had a 1-hour run.
+
+## Local CI results
+
+GitHub Actions did not start any job on this branch (account billing: "recent account
+payments have failed or your spending limit needs to be increased"). Every job of
+`.github/workflows/ci.yml` was therefore run locally on 2026-12-09 on commit a82b8e0 (code
+identical to the pushed head; later commits change only docs), Ubuntu 24.04, 4 CPUs,
+Rust stable 1.97 (+ 1.85 for MSRV, nightly for fuzzing), `RUSTFLAGS=-D warnings`.
+
+| CI job | Command(s) | Result |
+|---|---|---|
+| fmt | `cargo fmt --all --check` | pass |
+| clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` | pass, no warnings |
+| test | `cargo test --workspace --locked`; `cargo run --locked -p rollover-cli -- --version`; `python3 tools/check-deps.py` | pass: 70 tests, 0 failed; `rollover 0.2.0`; dependency rules ok (7 crates) |
+| msrv | `cargo +1.85 check --workspace --all-targets --locked` | pass |
+| deny | `cargo deny --locked check advisories bans licenses sources` (cargo-deny 0.22.3) | pass (warnings only: duplicate `syn`, `winnow`) |
+| audit | `cargo audit --deny warnings` (cargo-audit 0.23.0, 1,630 advisories) | pass, 73 crates, no findings |
+| corpus | `python3 corpus/gen-expected.py --check`; `python3 corpus/build.py` (all 18 toolchains, a superset of the CI subset); `python3 corpus/verify.py`; `cargo build --release --locked -p rollover-cli`; `python3 corpus/evaluate.py`; `cargo test --locked -p rollover-elf --test corpus` | pass: 1,900 objects built, 0 mismatches; all 9 evaluation criteria ok (libmix pairs 7 + 7, byte-identical reruns 18/18, HTML 18/18); corpus test ok |
+| kb-reproducible | `python3 tools/kbgen.py -o OUT`; `diff -u data/time-symbols.toml OUT` | pass: no difference (glibc 92, musl 63) |
+| perf | `cargo run --release --locked -p rollover-analysis --example synth-tree -- DIR`; `rollover scan DIR --jobs 4 --format json --fail-on never` | pass: 3,519 ms right after writing the tree (limit 10,000 ms); 1.9 s on a warm repeat |
+| fuzz | `cargo +nightly fuzz run -O T -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10` for each target | pass, no crash: elf_facts 1.04 M runs, dynamic_segment 1.55 M, saferoot_resolver 1.43 M, loader_config 0.36 M |
 
 ## Open issues
 
@@ -95,7 +114,8 @@ four targets) found no crash; `loader_config` has not had a 1-hour run.
 
 ## Next step
 
-Merge `m2-linking-reports` into `main` once CI is green, then start **M3 - Firmware
+Merge `m2-linking-reports` into `main` (CI green, or on the local results above while
+Actions cannot start jobs), then start **M3 - Firmware
 images (v0.3)** on branch `m3-firmware-images` in a fresh session from `main`: decide the
 sandbox dependency (bubblewrap proposed, PLAN "Open decisions"), build `rollover-sandbox`,
 `rollover-unpack` (unblob in the sandbox with size, file-count and time limits, chunk
