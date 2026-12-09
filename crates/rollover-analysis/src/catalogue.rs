@@ -207,7 +207,7 @@ pub const RULES: &[RuleInfo] = &[
     with(
         rule(
             "RO-ABI-011",
-            "Static binary: not analysable in v0.1",
+            "Static binary: not analysable yet",
             R::Info,
             None,
             None,
@@ -225,7 +225,7 @@ pub const RULES: &[RuleInfo] = &[
             R::High,
             Some(C::Medium),
             Some(D::Unix2038),
-            "Legacy clock_gettime plus a run-time lookup of __clock_gettime64 (Rust std), but the C library lacks __clock_gettime64, so the 32-bit fallback runs.",
+            "Legacy clock_gettime plus a run-time lookup of __clock_gettime64 (Rust std), but the C library the object binds to lacks __clock_gettime64, so the 32-bit fallback runs.",
             "v0.1",
         ),
         Some("The program uses the 32-bit clock_gettime and fails after 2038."),
@@ -239,30 +239,50 @@ pub const RULES: &[RuleInfo] = &[
             R::High,
             Some(C::High),
             Some(D::Unix2038),
-            "The root file system's C library cannot serve 64-bit time_t: glibc < 2.34 on a dual ABI, musl < 1.2.0 on a redirect ABI, uClibc-ng < 1.0.46.",
+            "A C library in the root file system that objects bind to (or the default one of its ABI) cannot serve 64-bit time_t: glibc < 2.34 on a dual ABI, musl < 1.2.0 on a redirect ABI, uClibc-ng < 1.0.46.",
             "v0.1",
         ),
         Some("No program on this C library can be fixed without upgrading the C library first."),
         Some("Upgrade the C library, then rebuild the programs with 64-bit time_t."),
         None,
     ),
-    rule(
-        "RO-LIB-002",
-        "Mixed-ABI library edge",
-        R::Medium,
-        Some(C::Low),
-        Some(D::AlreadyNow),
-        "A Time64 object binds non-libc symbols from a Time32 library, or the reverse.",
-        "v0.2",
+    with(
+        rule(
+            "RO-LIB-002",
+            "Mixed-ABI library edge",
+            R::Medium,
+            Some(C::Low),
+            Some(D::AlreadyNow),
+            "A time64 object binds non-libc symbols from a time32 library, or the reverse (the library each import binds to comes from the loader search inside the root).",
+            "v0.2",
+        ),
+        Some(
+            "If the shared interface passes time_t, struct timespec, struct timeval or struct stat, the two sides disagree on its layout: values are misread or memory is corrupted today, not only after 2038.",
+        ),
+        Some(
+            "Rebuild the library and every program that uses it with the same time_t width (64-bit).",
+        ),
+        Some(
+            "Function signatures are invisible without debug information, so an interface that passes no time types is a false positive; confidence stays Low. Libraries loaded with dlopen() are not seen.",
+        ),
     ),
-    rule(
-        "RO-LIB-003",
-        "Inherited exposure from a library",
-        R::Low,
-        Some(C::Low),
-        Some(D::Unix2038),
-        "Object depends on a library with High findings.",
-        "v0.2",
+    with(
+        rule(
+            "RO-LIB-003",
+            "Inherited exposure from a library",
+            R::Low,
+            Some(C::Low),
+            Some(D::Unix2038),
+            "Object depends directly (DT_NEEDED, resolved inside the root) on a library outside the C library that has High findings.",
+            "v0.2",
+        ),
+        Some(
+            "Calls into the library may hit its 2038 failure; the symbols bound from the library are listed.",
+        ),
+        Some("Fix the library first (see its findings)."),
+        Some(
+            "Whether the object reaches the library's time code is not analysed; only direct dependencies are reported.",
+        ),
     ),
     with(
         rule(

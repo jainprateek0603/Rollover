@@ -2,29 +2,35 @@
 //!
 //! [`scan`] runs the pipeline of docs/ARCHITECTURE.md section 5 for a directory or a single
 //! ELF file and returns the canonical [`Report`]: inventory, facts (in parallel on the
-//! current rayon pool), system model, rules, summary.
+//! current rayon pool), system model with linking, rules, suppressions, summary.
 #![forbid(unsafe_code)]
 
 pub mod catalogue;
 pub mod classify;
+pub mod config;
+pub mod glob;
 pub mod inventory;
+pub mod link;
 pub mod system;
 
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use rayon::prelude::*;
 use rollover_elf::{Needles, Options as ElfOptions};
 use rollover_fs::WalkLimits;
 use rollover_kb::{Kb, Version};
 use rollover_model::{
-    Evidence, Finding, InputInfo, InputKind, KbInfo, LibcFamily, LibcInstance, ObjectReport,
-    PathText, REPORT_SCHEMA, Report, RunInfo, Summary, SystemInfo, TOOL_VERSION, TimeMode,
-    ToolInfo,
+    ByteStr, Dependency, Evidence, Finding, InputInfo, InputKind, KbInfo, LibcFamily, LibcInstance,
+    LinkInfo, ObjectReport, PathText, REPORT_SCHEMA, Report, Risk, RunInfo, Summary, SystemInfo,
+    TOOL_VERSION, TimeAbi, TimeMode, ToolInfo,
 };
 
 pub use catalogue::{RULES, rule_info};
 
 use classify::finding;
+use link::{Linked, Linker, SearchConfig};
 
 /// Options of one scan.
 #[derive(Clone, Debug)]
@@ -34,6 +40,8 @@ pub struct ScanOptions {
     pub walk: WalkLimits,
     /// Omit wall-clock facts (start time, duration) from the report.
     pub reproducible: bool,
+    /// Suppressions from the configuration file.
+    pub suppressions: Vec<config::Suppression>,
 }
 
 impl Default for ScanOptions {
@@ -42,6 +50,7 @@ impl Default for ScanOptions {
             max_file_size: 256 << 20,
             walk: WalkLimits::default(),
             reproducible: false,
+            suppressions: Vec::new(),
         }
     }
 }
@@ -74,28 +83,197 @@ pub fn scan(path: &Path, kb: &Kb, opts: &ScanOptions) -> std::io::Result<Report>
         .collect();
     let abi_ids: Vec<Option<String>> = abis.iter().map(|a| a.map(|a| a.id.clone())).collect();
 
-    // C library instances and which one each object uses.
+    // C library instances.
+    let n = inv.objects.len();
     let instances = system::find_instances(&inv.objects, &abi_ids, kb);
     let bionic = instances.iter().any(|i| i.family == LibcFamily::Bionic);
-    let mut users = vec![0u64; instances.len()];
-    let mut objects = Vec::with_capacity(inv.objects.len());
-    for (idx, o) in inv.objects.iter().enumerate() {
-        let family = system::object_family(&o.facts, bionic);
-        let inst_idx = family.and_then(|fam| {
-            instances
-                .iter()
-                .position(|i| i.family == fam && Some(&i.abi) == abi_ids[idx].as_ref())
-        });
-        if let Some(i) = inst_idx {
-            users[i] += 1;
+    let families: Vec<Option<LibcFamily>> = inv
+        .objects
+        .iter()
+        .map(|o| system::object_family(&o.facts, bionic))
+        .collect();
+    let instance_of: HashMap<usize, usize> = instances
+        .iter()
+        .enumerate()
+        .map(|(k, inst)| (inst.object, k))
+        .collect();
+    let c_part: Vec<bool> = inv
+        .objects
+        .iter()
+        .map(|o| system::is_c_library_part(&o.facts, &o.paths[0]))
+        .collect();
+
+    // Linking: each dynamic object with its own load scope (directory input only).
+    let linked: Vec<Option<Linked>> = match (&inv.root, &inv.tree) {
+        (Some(root), Some(tree)) => {
+            let cfg = SearchConfig::read(root, tree);
+            let linker = Linker::new(&inv.objects, &abi_ids, &families, tree, &cfg);
+            (0..n)
+                .into_par_iter()
+                .map(|i| link::is_linkable(&inv.objects[i].facts).then(|| linker.link(i)))
+                .collect()
         }
-        let c = classify::classify(
-            &o.facts,
-            abis[idx],
-            family,
-            inst_idx.map(|i| &instances[i]),
-            kb,
-        );
+        _ => vec![None; n],
+    };
+
+    // The C library instance of each object: the first one in its load scope, else the
+    // default instance of its family and ABI.
+    let mut inst_idx: Vec<Option<usize>> = vec![None; n];
+    let mut bound = vec![false; n];
+    for i in 0..n {
+        let Some(fam) = families[i] else { continue };
+        let found = linked[i].as_ref().and_then(|l| {
+            l.scope.iter().find_map(|x| {
+                instance_of
+                    .get(&x.object)
+                    .copied()
+                    .filter(|&k| instances[k].family == fam)
+            })
+        });
+        if found.is_some() {
+            inst_idx[i] = found;
+            bound[i] = true;
+        } else {
+            inst_idx[i] = instances
+                .iter()
+                .position(|x| x.default && x.family == fam && Some(&x.abi) == abi_ids[i].as_ref());
+        }
+    }
+    let mut users = vec![0u64; instances.len()];
+    for k in inst_idx.iter().flatten() {
+        users[*k] += 1;
+    }
+
+    // Per-object classification. Imports bound outside the C library do not count.
+    let mut classified: Vec<classify::Classified> = (0..n)
+        .into_par_iter()
+        .map(|i| {
+            let elsewhere: Vec<bool> = linked[i]
+                .as_ref()
+                .map(|l| {
+                    l.providers
+                        .iter()
+                        .map(|p| p.is_some_and(|p| !c_part[p]))
+                        .collect()
+                })
+                .unwrap_or_default();
+            classify::classify(
+                &inv.objects[i].facts,
+                abis[i],
+                families[i],
+                inst_idx[i].map(|k| &instances[k]),
+                &elsewhere,
+                kb,
+            )
+        })
+        .collect();
+
+    // Graph rules (RO-LIB-002, RO-LIB-003) over the classified objects.
+    let path_of = |i: usize| PathText::from_bytes(&inv.objects[i].paths[0]);
+    let mut graph_findings: Vec<Vec<Finding>> = vec![Vec::new(); n];
+    for i in 0..n {
+        let Some(l) = &linked[i] else { continue };
+        let mut edges: BTreeMap<usize, BTreeSet<ByteStr>> = BTreeMap::new();
+        for (imp, p) in inv.objects[i].facts.imports.iter().zip(&l.providers) {
+            if let Some(p) = *p {
+                if p != i && !c_part[p] {
+                    edges.entry(p).or_default().insert(imp.name.clone());
+                }
+            }
+        }
+        for (&p, syms) in &edges {
+            let (a, b) = (classified[i].time_abi, classified[p].time_abi);
+            if matches!(
+                (a, b),
+                (TimeAbi::Time64, TimeAbi::Time32) | (TimeAbi::Time32, TimeAbi::Time64)
+            ) {
+                graph_findings[i].push(finding(
+                    "RO-LIB-002",
+                    vec![
+                        Evidence::Dependency {
+                            from: path_of(i),
+                            to: path_of(p),
+                            symbols: syms.iter().cloned().collect(),
+                        },
+                        Evidence::Note {
+                            text: format!(
+                                "this object is {}, the library is {}",
+                                a.name(),
+                                b.name()
+                            ),
+                        },
+                    ],
+                ));
+            }
+        }
+        let mut seen = BTreeSet::new();
+        for r in l.needed.iter().flatten() {
+            if r.object == i || c_part[r.object] || !seen.insert(r.object) {
+                continue;
+            }
+            let high: BTreeSet<&str> = classified[r.object]
+                .findings
+                .iter()
+                .filter(|f| f.risk == Risk::High)
+                .map(|f| f.rule)
+                .collect();
+            if high.is_empty() {
+                continue;
+            }
+            graph_findings[i].push(finding(
+                "RO-LIB-003",
+                vec![
+                    Evidence::Dependency {
+                        from: path_of(i),
+                        to: path_of(r.object),
+                        symbols: edges
+                            .get(&r.object)
+                            .map(|s| s.iter().cloned().collect())
+                            .unwrap_or_default(),
+                    },
+                    Evidence::Note {
+                        text: format!(
+                            "High findings of the library: {}",
+                            high.into_iter().collect::<Vec<_>>().join(", ")
+                        ),
+                    },
+                ],
+            ));
+        }
+    }
+    for (c, extra) in classified.iter_mut().zip(graph_findings) {
+        c.findings.extend(extra);
+    }
+
+    let mut objects = Vec::with_capacity(n);
+    for (idx, (o, c)) in inv.objects.iter().zip(classified).enumerate() {
+        let link = linked[idx].as_ref().map(|l| LinkInfo {
+            dependencies: o
+                .facts
+                .needed
+                .iter()
+                .zip(&l.needed)
+                .map(|(name, r)| Dependency {
+                    name: name.clone(),
+                    path: r.as_ref().map(|r| path_of(r.object)),
+                    found_via: r.as_ref().map(|r| r.source),
+                    symbols: r.as_ref().map_or(0, |r| {
+                        l.providers.iter().filter(|p| **p == Some(r.object)).count() as u64
+                    }),
+                })
+                .collect(),
+            libc: bound[idx]
+                .then(|| inst_idx[idx].map(|k| path_of(instances[k].object)))
+                .flatten(),
+            unresolved_symbols: o
+                .facts
+                .imports
+                .iter()
+                .zip(&l.providers)
+                .filter(|(imp, p)| p.is_none() && !imp.weak)
+                .count() as u64,
+            missing_versions: l.missing_versions.clone(),
+        });
         objects.push(ObjectReport {
             path: PathText::from_bytes(&o.paths[0]),
             same_content: o.paths[1..]
@@ -113,6 +291,7 @@ pub fn scan(path: &Path, kb: &Kb, opts: &ScanOptions) -> std::io::Result<Report>
             interp: o.facts.interp.clone(),
             needed: o.facts.needed.clone(),
             libc: c.family,
+            link,
             time_abi: c.time_abi,
             unknown_reason: c.reason,
             runtime: o.facts.runtime.clone(),
@@ -128,15 +307,20 @@ pub fn scan(path: &Path, kb: &Kb, opts: &ScanOptions) -> std::io::Result<Report>
     for (i, inst) in instances.iter().enumerate() {
         let o = &inv.objects[inst.object];
         let mut evidence = inst.evidence.clone();
-        for &other in &inst.others {
+        let group = instances
+            .iter()
+            .filter(|x| x.family == inst.family && x.abi == inst.abi)
+            .count();
+        if inst.default && group > 1 {
             evidence.push(format!(
-                "another {} library of this ABI not chosen: {}",
-                inst.family.name(),
-                String::from_utf8_lossy(&inv.objects[other].paths[0])
+                "fallback for {} objects whose library search finds no {} library",
+                inst.abi,
+                inst.family.name()
             ));
         }
         system.libc.push(LibcInstance {
             family: inst.family,
+            abi: Some(inst.abi.clone()),
             version: inst.version.as_ref().map(Version::to_string),
             time64_capable: inst.time64_capable,
             path: Some(PathText::from_bytes(&o.paths[0])),
@@ -152,7 +336,7 @@ pub fn scan(path: &Path, kb: &Kb, opts: &ScanOptions) -> std::io::Result<Report>
             (LibcFamily::UclibcNg, Some(TimeMode::Switch)) => inst.time64_capable == Some(false),
             _ => false,
         };
-        if lacks {
+        if lacks && (users[i] > 0 || inst.default) {
             let fact = kb.libc_fact(inst.family);
             let mut ev = vec![Evidence::Libc {
                 family: inst.family,
@@ -251,6 +435,10 @@ pub fn scan(path: &Path, kb: &Kb, opts: &ScanOptions) -> std::io::Result<Report>
     }
     findings.push(finding("RO-META-002", Vec::new()));
 
+    let suppressions = config::apply(&opts.suppressions, &mut objects, &mut findings);
+    for o in &mut objects {
+        o.status = classify::status(&o.findings, o.time_abi);
+    }
     let summary = summarise(&objects, &findings);
     let run = (!opts.reproducible).then(|| RunInfo {
         started_unix,
@@ -282,6 +470,7 @@ pub fn scan(path: &Path, kb: &Kb, opts: &ScanOptions) -> std::io::Result<Report>
         findings,
         objects,
         issues: inv.issues,
+        suppressions,
         statistics: inv.stats,
     })
 }
@@ -304,6 +493,10 @@ fn summarise(objects: &[ObjectReport], system: &[Finding]) -> Summary {
         *s.by_time_abi.entry(o.time_abi).or_default() += 1;
     }
     for f in objects.iter().flat_map(|o| &o.findings).chain(system) {
+        if f.suppressed.is_some() {
+            s.suppressed += 1;
+            continue;
+        }
         *s.findings_by_risk.entry(f.risk).or_default() += 1;
         s.highest_risk = s.highest_risk.max(Some(f.risk));
     }

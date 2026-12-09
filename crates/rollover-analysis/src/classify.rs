@@ -74,13 +74,15 @@ fn goarch(f: &ElfFacts, from_build: Option<&str>) -> Option<String> {
     )
 }
 
-/// Status from findings and time ABI (docs/ARCHITECTURE.md 8.8).
+/// Status from findings and time ABI (docs/ARCHITECTURE.md 8.8). Suppressed findings do
+/// not count.
 pub fn status(findings: &[Finding], time_abi: TimeAbi) -> Status {
+    let findings: Vec<&Finding> = findings.iter().filter(|f| f.suppressed.is_none()).collect();
     let strong = |f: &&Finding| {
         matches!(f.risk, Risk::High | Risk::Medium)
             && matches!(f.confidence, Some(Confidence::High | Confidence::Medium))
     };
-    if findings.iter().any(|f| strong(&f)) {
+    if findings.iter().any(strong) {
         Status::AtRisk
     } else if findings.iter().any(|f| f.risk >= Risk::Low) {
         Status::Review
@@ -127,11 +129,16 @@ fn failure_mode_for(
 }
 
 /// Classifies one object and evaluates the object rules.
+///
+/// `elsewhere[i]` is true when import `i` binds to a library outside the C library
+/// (crate::link); such imports do not count for the time ABI. An empty slice means no
+/// binding information (every import counts, as for single-file input).
 pub fn classify(
     f: &ElfFacts,
     abi: Option<&Abi>,
     family: Option<LibcFamily>,
     instance: Option<&Instance>,
+    elsewhere: &[bool],
     kb: &Kb,
 ) -> Classified {
     let mut findings = Vec::new();
@@ -237,19 +244,26 @@ pub fn classify(
     }
 
     // Imports bound to the C library. glibc versions every libc import (GLIBC_*); other
-    // C libraries have no versions, so every import counts there.
+    // C libraries have no versions, so every import counts there unless the linker bound
+    // it to another library.
     let versioned_glibc = f.imports.iter().any(|i| {
         i.version
             .as_ref()
             .is_some_and(|v| v.as_bytes().starts_with(b"GLIBC_"))
     });
-    let counted = f.imports.iter().filter(|i| match fam {
-        LibcFamily::Glibc if versioned_glibc => i
-            .version
-            .as_ref()
-            .is_some_and(|v| v.as_bytes().starts_with(b"GLIBC_")),
-        _ => true,
-    });
+    let counted = f
+        .imports
+        .iter()
+        .enumerate()
+        .filter(|(n, _)| !elsewhere.get(*n).copied().unwrap_or(false))
+        .map(|(_, i)| i)
+        .filter(|i| match fam {
+            LibcFamily::Glibc if versioned_glibc => i
+                .version
+                .as_ref()
+                .is_some_and(|v| v.as_bytes().starts_with(b"GLIBC_")),
+            _ => true,
+        });
 
     match mode {
         TimeMode::Dual | TimeMode::Redirect => {

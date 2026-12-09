@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 use rayon::prelude::*;
 use rollover_elf::{Options as ElfOptions, parse};
-use rollover_fs::{EntryKind, OpenError, SafeRoot, WalkLimits, sha256_hex};
+use rollover_fs::{EntryKind, OpenError, SafeRoot, TreeIndex, WalkLimits, sha256_hex};
 use rollover_model::{ElfFacts, FileIssue, InputKind, IssueKind, PathText, Statistics};
 
 /// One unique ELF file (all paths with the same content).
@@ -28,6 +28,8 @@ pub struct Object {
 pub struct Inventory {
     pub kind: InputKind,
     pub root: Option<SafeRoot>,
+    /// The walk as a lookup structure (directory input only).
+    pub tree: Option<TreeIndex>,
     pub objects: Vec<Object>,
     pub issues: Vec<FileIssue>,
     pub stats: Statistics,
@@ -76,6 +78,7 @@ pub fn build(
     }
     let root = SafeRoot::open(path)?;
     let w = root.walk(walk);
+    let tree = TreeIndex::from_entries(&w.entries);
     let mut stats = Statistics::default();
     let mut issues: Vec<FileIssue> = w
         .issues
@@ -211,6 +214,7 @@ pub fn build(
     Ok(Inventory {
         kind: InputKind::Directory,
         root: Some(root),
+        tree: Some(tree),
         objects,
         issues,
         stats,
@@ -242,6 +246,7 @@ fn single_file(
         return Ok(Inventory {
             kind: InputKind::File,
             root: None,
+            tree: None,
             objects,
             issues,
             stats,
@@ -256,6 +261,7 @@ fn single_file(
         return Ok(Inventory {
             kind: InputKind::File,
             root: None,
+            tree: None,
             objects,
             issues,
             stats,
@@ -285,6 +291,7 @@ fn single_file(
     Ok(Inventory {
         kind: InputKind::File,
         root: None,
+        tree: None,
         objects,
         issues,
         stats,

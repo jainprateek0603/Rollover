@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use rollover_elf::synth::{SynthElf, SynthImport};
 use rollover_kb::Kb;
-use rollover_model::{ObjectReport, Report, Status, TimeAbi};
+use rollover_model::{LinkSource, ObjectReport, PathText, Report, Status, TimeAbi};
 
 use super::*;
 
@@ -418,4 +418,322 @@ fn corrupt_and_oversized_elf_become_issues() {
             ("bin/trunc", rollover_model::IssueKind::ParseError)
         ]
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// Linking (M2)
+// ---------------------------------------------------------------------------------------
+
+impl Tree {
+    fn scan_with(&self, suppressions: Vec<config::Suppression>) -> Report {
+        let kb = Kb::embedded().unwrap();
+        scan(
+            &self.0,
+            &kb,
+            &ScanOptions {
+                reproducible: true,
+                suppressions,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+}
+
+fn libmix(time64: bool) -> Vec<u8> {
+    let imp = if time64 {
+        g("__clock_gettime64", "GLIBC_2.34")
+    } else {
+        g("clock_gettime", "GLIBC_2.17")
+    };
+    SynthElf {
+        interp: None,
+        flags_1: 0,
+        soname: Some(b"libmix.so".to_vec()),
+        imports: vec![imp],
+        exports: vec![(b"mix_now".to_vec(), None), (b"mix_seconds".to_vec(), None)],
+        ..SynthElf::default()
+    }
+    .build()
+}
+
+fn mixmain(time64: bool) -> Vec<u8> {
+    let t = if time64 {
+        g("__time64", "GLIBC_2.34")
+    } else {
+        g("time", "GLIBC_2.4")
+    };
+    SynthElf {
+        needed: vec![b"libmix.so".to_vec(), b"libc.so.6".to_vec()],
+        runpath: Some(b"$ORIGIN".to_vec()),
+        imports: vec![t, plain("mix_now"), plain("mix_seconds")],
+        ..SynthElf::default()
+    }
+    .build()
+}
+
+fn finding_of<'a>(o: &'a ObjectReport, rule: &str) -> &'a rollover_model::Finding {
+    o.findings
+        .iter()
+        .find(|f| f.rule == rule)
+        .unwrap_or_else(|| panic!("{rule} missing on {}: {:?}", o.path.text, rules(o)))
+}
+
+#[test]
+fn mixed_abi_pairs_are_found_in_both_directions() {
+    for (lib64, main64) in [(false, true), (true, false)] {
+        let t = Tree::new(&format!("mix-{lib64}-{main64}"));
+        t.put("lib/libc.so.6", &glibc_lib("GLIBC_2.39", true))
+            .put("opt/mix/libmix.so", &libmix(lib64))
+            .put("opt/mix/mixmain", &mixmain(main64));
+        let r = t.scan();
+        let m = obj(&r, "opt/mix/mixmain");
+        let l = obj(&r, "opt/mix/libmix.so");
+        let (want_m, want_l) = if main64 {
+            (TimeAbi::Time64, TimeAbi::Time32)
+        } else {
+            (TimeAbi::Time32, TimeAbi::Time64)
+        };
+        assert_eq!((m.time_abi, l.time_abi), (want_m, want_l));
+        let f = finding_of(m, "RO-LIB-002");
+        assert_eq!(
+            f.evidence[0],
+            rollover_model::Evidence::Dependency {
+                from: PathText::from_bytes(b"opt/mix/mixmain"),
+                to: PathText::from_bytes(b"opt/mix/libmix.so"),
+                symbols: vec!["mix_now".into(), "mix_seconds".into()],
+            }
+        );
+        // The library is not flagged for the edge; only the importing side is.
+        assert!(!rules(l).contains(&"RO-LIB-002"));
+        // Link facts: libmix through DT_RUNPATH $ORIGIN, libc from the default directory.
+        let link = m.link.as_ref().unwrap();
+        assert_eq!(link.dependencies[0].found_via, Some(LinkSource::Runpath));
+        assert_eq!(link.dependencies[0].symbols, 2);
+        assert_eq!(link.dependencies[1].found_via, Some(LinkSource::Default));
+        assert_eq!(link.libc.as_ref().unwrap().text, "lib/libc.so.6");
+        // Inherited exposure when the library itself has a High finding (time32 libmix).
+        assert_eq!(rules(m).contains(&"RO-LIB-003"), !lib64);
+    }
+}
+
+#[test]
+fn search_order_rpath_runpath_and_ld_so_conf() {
+    let t = Tree::new("search");
+    let lib = |tag: &str| {
+        SynthElf {
+            interp: None,
+            flags_1: 0,
+            soname: Some(b"libfoo.so.1".to_vec()),
+            exports: vec![(b"foo".to_vec(), None)],
+            trailer: tag.as_bytes().to_vec(),
+            ..SynthElf::default()
+        }
+        .build()
+    };
+    let prog = |rpath: Option<&str>, runpath: Option<&str>, tag: &str| {
+        SynthElf {
+            needed: vec![b"libfoo.so.1".to_vec(), b"libc.so.6".to_vec()],
+            rpath: rpath.map(|s| s.as_bytes().to_vec()),
+            runpath: runpath.map(|s| s.as_bytes().to_vec()),
+            imports: vec![plain("foo"), g("time", "GLIBC_2.4")],
+            trailer: tag.as_bytes().to_vec(),
+            ..SynthElf::default()
+        }
+        .build()
+    };
+    // An x86-64 library of the same name earlier in the path must be skipped.
+    let wrong_abi = SynthElf {
+        is64: true,
+        machine: 62,
+        flags: 0,
+        interp: None,
+        flags_1: 0,
+        soname: Some(b"libfoo.so.1".to_vec()),
+        ..SynthElf::default()
+    }
+    .build();
+    t.put("lib/libc.so.6", &glibc_lib("GLIBC_2.39", true))
+        .put("usr/lib/libfoo.so.1", &lib("default"))
+        .put("opt/conf/libfoo.so.1", &lib("conf"))
+        .put("opt/r/libfoo.so.1", &lib("rpath"))
+        .put("opt/rp/libfoo.so.1", &lib("runpath"))
+        .put("opt/bad/libfoo.so.1", &wrong_abi)
+        .put("etc/ld.so.conf", b"include /etc/ld.so.conf.d/*.conf\n")
+        .put("etc/ld.so.conf.d/a.conf", b"/opt/bad\n/opt/conf # vendor\n")
+        .put("bin/rpath", &prog(Some("/opt/r"), None, "1"))
+        .put("bin/both", &prog(Some("/opt/r"), Some("/opt/rp"), "2"))
+        .put("bin/conf", &prog(None, None, "3"))
+        .put("bin/platform", &prog(Some("/opt/$PLATFORM"), None, "4"));
+    let r = t.scan();
+    let dep = |p: &str| {
+        let d = &obj(&r, p).link.as_ref().unwrap().dependencies[0];
+        (d.path.as_ref().unwrap().text.clone(), d.found_via.unwrap())
+    };
+    assert_eq!(
+        dep("bin/rpath"),
+        ("opt/r/libfoo.so.1".into(), LinkSource::Rpath)
+    );
+    // DT_RUNPATH present: DT_RPATH is ignored.
+    assert_eq!(
+        dep("bin/both"),
+        ("opt/rp/libfoo.so.1".into(), LinkSource::Runpath)
+    );
+    assert_eq!(
+        dep("bin/conf"),
+        ("opt/conf/libfoo.so.1".into(), LinkSource::LdSoConf)
+    );
+    // $PLATFORM cannot be expanded: the entry is skipped.
+    assert_eq!(
+        dep("bin/platform"),
+        ("opt/conf/libfoo.so.1".into(), LinkSource::LdSoConf)
+    );
+}
+
+#[test]
+fn musl_path_file_and_non_libc_providers() {
+    let t = Tree::new("musl-path");
+    let libc = SynthElf {
+        interp: None,
+        needed: vec![],
+        flags_1: 0,
+        exports: vec![
+            (b"__libc_start_main".to_vec(), None),
+            (b"__clock_gettime64".to_vec(), None),
+            (b"__time64".to_vec(), None),
+        ],
+        ..SynthElf::default()
+    }
+    .build();
+    // A library that happens to export a symbol named like a legacy time function.
+    let shim = SynthElf {
+        interp: None,
+        needed: vec![b"libc.so".to_vec()],
+        flags_1: 0,
+        soname: Some(b"libshim.so".to_vec()),
+        exports: vec![(b"time".to_vec(), None)],
+        ..SynthElf::default()
+    }
+    .build();
+    let p = SynthElf {
+        interp: Some(b"/lib/ld-musl-armhf.so.1".to_vec()),
+        needed: vec![b"libshim.so".to_vec(), b"libc.so".to_vec()],
+        imports: vec![plain("time"), plain("__clock_gettime64")],
+        ..SynthElf::default()
+    }
+    .build();
+    t.put("lib/libc.so", &libc)
+        .link("lib/ld-musl-armhf.so.1", "libc.so")
+        .put("etc/ld-musl-armhf.path", b"/lib\n/opt/shim\n")
+        .put("opt/shim/libshim.so", &shim)
+        .put("bin/p", &p);
+    let r = t.scan();
+    let o = obj(&r, "bin/p");
+    let link = o.link.as_ref().unwrap();
+    assert_eq!(
+        link.dependencies[0].found_via,
+        Some(LinkSource::MuslPathFile)
+    );
+    assert_eq!(
+        link.dependencies[0].path.as_ref().unwrap().text,
+        "opt/shim/libshim.so"
+    );
+    // `time` binds to libshim, not to the C library, so only the time64 import counts.
+    assert_eq!(o.time_abi, TimeAbi::Time64);
+    assert!(rules(o).is_empty(), "{:?}", rules(o));
+}
+
+#[test]
+fn objects_bind_to_the_c_library_their_search_finds() {
+    let t = Tree::new("instances");
+    t.put("lib/libc.so.6", &glibc_lib("GLIBC_2.39", true))
+        .put("opt/vendor/lib/libc.so.6", &glibc_lib("GLIBC_2.31", false))
+        .put(
+            "opt/vendor/bin/app",
+            &SynthElf {
+                rpath: Some(b"$ORIGIN/../lib".to_vec()),
+                imports: vec![g("__time64", "GLIBC_2.34")],
+                ..SynthElf::default()
+            }
+            .build(),
+        )
+        .put("bin/sys", &prog(vec![g("__time64", "GLIBC_2.34")], b""));
+    let r = t.scan();
+    assert_eq!(r.system.libc.len(), 2);
+    let vendor = r
+        .system
+        .libc
+        .iter()
+        .find(|l| l.path.as_ref().unwrap().text == "opt/vendor/lib/libc.so.6")
+        .unwrap();
+    assert_eq!(vendor.time64_capable, Some(false));
+    assert_eq!(vendor.users, 1);
+    // RO-LIB-001 for the vendor library, which has users, not for the system one.
+    let lib001: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.rule == "RO-LIB-001")
+        .collect();
+    assert_eq!(lib001.len(), 1);
+    let app = obj(&r, "opt/vendor/bin/app");
+    let link = app.link.as_ref().unwrap();
+    assert_eq!(link.libc.as_ref().unwrap().text, "opt/vendor/lib/libc.so.6");
+    // The app needs GLIBC_2.34, which the vendor C library does not define.
+    assert_eq!(link.missing_versions, ["GLIBC_2.34 (libc.so.6)"]);
+    assert_eq!(link.unresolved_symbols, 1);
+    let sys = obj(&r, "bin/sys");
+    assert_eq!(
+        sys.link.as_ref().unwrap().libc.as_ref().unwrap().text,
+        "lib/libc.so.6"
+    );
+    assert!(sys.link.as_ref().unwrap().missing_versions.is_empty());
+}
+
+#[test]
+fn guarded_fallback_uses_the_bound_c_library() {
+    let t = Tree::new("guarded-bound");
+    let rust = |rpath: Option<&str>| {
+        SynthElf {
+            rpath: rpath.map(|s| s.as_bytes().to_vec()),
+            imports: vec![g("clock_gettime", "GLIBC_2.4")],
+            rodata: b"\0__clock_gettime64\0/rustc/abc\0".to_vec(),
+            trailer: rpath.unwrap_or("").as_bytes().to_vec(),
+            ..SynthElf::default()
+        }
+        .build()
+    };
+    t.put("lib/libc.so.6", &glibc_lib("GLIBC_2.39", true))
+        .put("opt/old/libc.so.6", &glibc_lib("GLIBC_2.31", false))
+        .put("bin/new", &rust(None))
+        .put("bin/old", &rust(Some("/opt/old")));
+    let r = t.scan();
+    assert!(!rules(obj(&r, "bin/new")).contains(&"RO-ABI-012"));
+    assert!(rules(obj(&r, "bin/old")).contains(&"RO-ABI-012"));
+}
+
+#[test]
+fn suppressions_mark_findings_and_leave_them_listed() {
+    let t = Tree::new("suppress");
+    t.put("lib/libc.so.6", &glibc_lib("GLIBC_2.39", true))
+        .put("bin/time32", &prog(vec![g("time", "GLIBC_2.4")], b""))
+        .put("usr/bin/other", &prog(vec![g("time", "GLIBC_2.4")], b"x"));
+    let s = |path: Option<&str>| config::Suppression {
+        rule: "RO-ABI-001".into(),
+        path: path.map(str::to_owned),
+        reason: "reviewed".into(),
+    };
+    let r = t.scan_with(vec![s(Some("bin/*")), s(Some("nothing/**"))]);
+    let o = obj(&r, "bin/time32");
+    assert_eq!(o.findings[0].suppressed.as_deref(), Some("reviewed"));
+    assert_eq!(o.status, Status::NoIssueFound);
+    assert_eq!(obj(&r, "usr/bin/other").status, Status::AtRisk);
+    assert_eq!(r.summary.suppressed, 1);
+    assert_eq!(r.suppressions[0].matched, 1);
+    assert_eq!(r.suppressions[1].matched, 0);
+    // Without a path the rule is suppressed everywhere; the exit-code input drops.
+    let r = t.scan_with(vec![s(None)]);
+    assert_eq!(r.summary.suppressed, 2);
+    assert_eq!(r.summary.highest_risk, Some(rollover_model::Risk::Info));
+    let json = serde_json::to_string(&r).unwrap();
+    assert!(json.contains("\"suppressed\":\"reviewed\""));
 }

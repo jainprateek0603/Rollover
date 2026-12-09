@@ -1,8 +1,10 @@
 //! System model: C library instances, which instance each object uses, distribution and
 //! kernel facts (docs/ARCHITECTURE.md 8.2 and 8.7).
 //!
-//! v0.1 identifies one instance per (C library, ABI) pair from the library files in the
-//! input; the loader search rules that pick between several instances arrive in v0.2.
+//! Every C library file in the input is an instance. Objects bind to the instance their
+//! loader search finds (crate::link); objects whose search finds none fall back to the
+//! default instance of their (C library, ABI) pair, the one in a standard directory
+//! (docs/ARCHITECTURE.md 8.10).
 
 use std::collections::BTreeMap;
 
@@ -25,8 +27,9 @@ pub struct Instance {
     /// Index into the object list.
     pub object: usize,
     pub evidence: Vec<String>,
-    /// Other library files of the same family and ABI that were not chosen.
-    pub others: Vec<usize>,
+    /// The fallback instance for objects of this family and ABI whose search found no
+    /// C library (one per pair).
+    pub default: bool,
 }
 
 fn basename(p: &[u8]) -> &[u8] {
@@ -83,7 +86,7 @@ fn uclibc_version(o: &Object) -> (Option<Version>, Option<String>) {
 }
 
 /// Which C library a library file is, if it is one.
-fn library_family(f: &ElfFacts) -> Option<LibcFamily> {
+pub fn library_family(f: &ElfFacts) -> Option<LibcFamily> {
     if !matches!(f.kind, ElfKind::SharedLibrary | ElfKind::PieExecutable) {
         return None;
     }
@@ -191,7 +194,23 @@ pub fn find_instances(objects: &[Object], abi_of: &[Option<String>], kb: &Kb) ->
             .any(|d| p.starts_with(d) && !p[d.len()..].contains(&b'/'));
             (!std_dir, i)
         });
-        let object = idxs[0];
+        for (rank, &object) in idxs.iter().enumerate() {
+            out.push(describe(objects, object, family, &abi, rank == 0, kb));
+        }
+    }
+    out
+}
+
+/// Version and time64 capability of one C library file.
+fn describe(
+    objects: &[Object],
+    object: usize,
+    family: LibcFamily,
+    abi: &str,
+    default: bool,
+    kb: &Kb,
+) -> Instance {
+    {
         let o = &objects[object];
         let mut evidence = Vec::new();
         let since = kb
@@ -257,17 +276,38 @@ pub fn find_instances(objects: &[Object], abi_of: &[Option<String>], kb: &Kb) ->
         } else {
             time64_capable
         };
-        out.push(Instance {
+        Instance {
             family,
-            abi,
+            abi: abi.to_owned(),
             version,
             time64_capable,
             object,
             evidence,
-            others: idxs[1..].to_vec(),
-        });
+            default,
+        }
     }
-    out
+}
+
+/// True if `f` is part of the C library: a C library file, or a library whose soname (or
+/// file name) is one of the C library's companion libraries or its loader. Imports bound
+/// to these count for the time ABI (docs/ARCHITECTURE.md 8.3).
+pub fn is_c_library_part(f: &ElfFacts, path: &[u8]) -> bool {
+    if library_family(f).is_some() {
+        return true;
+    }
+    let name = f.soname.as_ref().map_or(basename(path), |s| s.as_bytes());
+    const PREFIXES: [&[u8]; 9] = [
+        b"libc.so",
+        b"libpthread.so",
+        b"librt.so",
+        b"libdl.so",
+        b"libanl.so",
+        b"libutil.so",
+        b"libm.so",
+        b"ld-",
+        b"ld64.so",
+    ];
+    name == b"ld.so.1" || PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
 fn read_kv(root: &SafeRoot, path: &[u8]) -> Option<(Vec<u8>, BTreeMap<String, String>)> {
