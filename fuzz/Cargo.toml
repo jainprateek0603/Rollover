@@ -13,6 +13,7 @@ libfuzzer-sys = "0.4"
 rollover-analysis = { path = "../crates/rollover-analysis" }
 rollover-elf = { path = "../crates/rollover-elf" }
 rollover-fs = { path = "../crates/rollover-fs" }
+rollover-image = { path = "../crates/rollover-image" }
 
 # Kept out of the main workspace: the targets need nightly Rust and libFuzzer.
 [workspace]
@@ -42,6 +43,13 @@ bench = false
 [[bin]]
 name = "loader_config"
 path = "fuzz_targets/loader_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "image_facts"
+path = "fuzz_targets/image_facts.rs"
 test = false
 doc = false
 bench = false

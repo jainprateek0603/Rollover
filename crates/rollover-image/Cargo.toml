@@ -1,0 +1,16 @@
+[package]
+name = "rollover-image"
+description = "Firmware image facts for Rollover: kernel banner and configuration, file-system superblocks, TZif, component versions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rollover-model.workspace = true
+flate2.workspace = true
