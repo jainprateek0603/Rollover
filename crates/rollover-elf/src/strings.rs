@@ -22,6 +22,9 @@ pub struct Needles {
     prefixes: Vec<Vec<u8>>,
     min_len: usize,
     max_len: usize,
+    /// Prefilter: bit `n` of `starts[b]` is set when an exact needle of length `n` starts
+    /// with byte `b` (bit 63 stands for every length of 63 or more).
+    starts: Vec<u64>,
 }
 
 impl Needles {
@@ -36,11 +39,16 @@ impl Needles {
         let min_len = exact.iter().map(Vec::len).min().unwrap_or(0);
         let max_len = exact.iter().map(Vec::len).max().unwrap_or(0);
         let prefixes = prefixes.into_iter().filter(|p| !p.is_empty()).collect();
+        let mut starts = vec![0u64; 256];
+        for e in &exact {
+            starts[e[0] as usize] |= 1 << e.len().min(63);
+        }
         Self {
             exact,
             prefixes,
             min_len,
             max_len,
+            starts,
         }
     }
 
@@ -87,7 +95,8 @@ pub fn scan(
             let lo = run.len().saturating_sub(needles.max_len);
             let hi = run.len() - needles.min_len;
             for s in lo..=hi {
-                if needles.exact.contains(&run[s..]) {
+                let bit = 1u64 << (run.len() - s).min(63);
+                if needles.starts[run[s] as usize] & bit != 0 && needles.exact.contains(&run[s..]) {
                     found = Some((s, &run[s..]));
                     break;
                 }
