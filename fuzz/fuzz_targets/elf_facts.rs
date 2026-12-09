@@ -10,7 +10,11 @@ fn options() -> &'static Options {
     static OPTS: OnceLock<Options> = OnceLock::new();
     OPTS.get_or_init(|| Options {
         needles: Needles::new(
-            [b"clock_gettime".to_vec(), b"__clock_gettime64".to_vec(), b"time".to_vec()],
+            [
+                b"clock_gettime".to_vec(),
+                b"__clock_gettime64".to_vec(),
+                b"time".to_vec(),
+            ],
             [b"uClibc-ng release".to_vec(), b"/rustc/".to_vec()],
         ),
     })

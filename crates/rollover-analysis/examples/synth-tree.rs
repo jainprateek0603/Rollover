@@ -66,12 +66,22 @@ fn main() {
             let imports = (0..1 + rng.below(6))
                 .map(|_| {
                     let (n, v) = IMPORTS[rng.below(8) as usize];
-                    (n.as_bytes().to_vec(), Some((v.as_bytes().to_vec(), b"libc.so.6".to_vec())))
+                    (
+                        n.as_bytes().to_vec(),
+                        Some((v.as_bytes().to_vec(), b"libc.so.6".to_vec())),
+                    )
                 })
                 .collect::<std::collections::BTreeMap<_, _>>()
                 .into_iter()
                 .collect();
-            SynthElf { imports, rodata, gnu_hash: i % 2 == 0, sections: i % 3 != 0, ..SynthElf::default() }.build()
+            SynthElf {
+                imports,
+                rodata,
+                gnu_hash: i % 2 == 0,
+                sections: i % 3 != 0,
+                ..SynthElf::default()
+            }
+            .build()
         } else {
             let size = 1024 + rng.below(15 * 1024) as usize;
             (0..size).map(|_| b' ' + rng.below(90) as u8).collect()
@@ -79,5 +89,9 @@ fn main() {
         bytes += data.len() as u64;
         std::fs::write(parent.join(format!("f{i:05}")), data).unwrap();
     }
-    println!("wrote {files} files ({elfs} ELF, {} MiB) to {}", bytes >> 20, dir.display());
+    println!(
+        "wrote {files} files ({elfs} ELF, {} MiB) to {}",
+        bytes >> 20,
+        dir.display()
+    );
 }

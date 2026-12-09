@@ -22,18 +22,24 @@ impl Lookup for Mem {
 }
 
 fn normalise(p: &[u8]) -> Vec<u8> {
-    let parts: Vec<&[u8]> =
-        p.split(|&b| b == b'/').filter(|c| !c.is_empty() && *c != b"." && *c != b"..").collect();
+    let parts: Vec<&[u8]> = p
+        .split(|&b| b == b'/')
+        .filter(|c| !c.is_empty() && *c != b"." && *c != b"..")
+        .collect();
     parts.join(&b'/')
 }
 
 fuzz_target!(|data: &[u8]| {
     let lines: Vec<&[u8]> = data.split(|&b| b == b'\n').collect();
-    let Some((query, defs)) = lines.split_last() else { return };
+    let Some((query, defs)) = lines.split_last() else {
+        return;
+    };
     let mut tree = BTreeMap::new();
     for l in defs.iter().take(64) {
         let mut it = l.splitn(3, |&b| b == b' ');
-        let (Some(kind), Some(path)) = (it.next(), it.next()) else { continue };
+        let (Some(kind), Some(path)) = (it.next(), it.next()) else {
+            continue;
+        };
         let path = normalise(path);
         if path.is_empty() {
             continue;
@@ -55,6 +61,9 @@ fuzz_target!(|data: &[u8]| {
                 assert!(!c.is_empty() && c != b"." && c != b"..", "{r:?}");
             }
         }
-        assert!(!matches!(mem.node(&r), Node::Missing | Node::Symlink(_)), "{r:?}");
+        assert!(
+            !matches!(mem.node(&r), Node::Missing | Node::Symlink(_)),
+            "{r:?}"
+        );
     }
 });
