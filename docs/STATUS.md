@@ -1,127 +1,133 @@
 # Status
 
-Last updated: 2026-12-09, end of milestone **M2 - Linking and reports (v0.2)** (branch
-`m2-linking-reports`, pull request #4).
+Last updated: 2026-12-09, end of milestone **M3 - Firmware images (v0.3)** (branch
+`m3-firmware-images`).
 
-## Done in M2
+## Done in M3
 
-- **Linking model** (`crates/rollover-analysis/src/link.rs`, ARCHITECTURE.md 8.10): each
-  dynamically linked object is loaded in its own scope, breadth-first, through the search
-  rules of its C library: `DT_RPATH` (glibc: up the loading chain, ignored when the
-  requester has `DT_RUNPATH`), `DT_RUNPATH`, `/etc/ld.so.conf` with `include` globs
-  (glibc, uClibc-ng), `/etc/ld-musl-<arch>.path` (arch from `PT_INTERP`), default and
-  multiarch directories, Bionic `system/lib*` and `vendor/lib*`; `$ORIGIN` and `$LIB`
-  expanded, `$PLATFORM` and relative entries skipped. Candidates of another class,
-  machine, byte order or ABI are skipped. All lookups go through `TreeIndex`, a lookup
-  over the walk snapshot (`rollover-fs`), so the linker sees exactly what the inventory
-  saw. Symbol binding: first definition in load order, version-aware; versions required
-  from a file that does not define them are reported (`missing_versions`).
-- **C library binding**: every C library file is an instance; objects bind to the one
-  their search finds and fall back to the standard-directory instance otherwise (replaces
-  the single-instance choice of 8.9). RO-ABI-012 uses the bound library. Imports bound
-  outside the C library no longer count for the time ABI. RO-LIB-001 is reported per
-  instance that has users or is the fallback.
-- **Rules** RO-LIB-002 (mixed-ABI edge) and RO-LIB-003 (inherited exposure), with
-  failure mode, remediation and limits in the catalogue.
-- **Report model**: per-object `link` section, `Evidence::Dependency`, instance ABI,
-  suppression fields; JSON Schema in `schema/report.schema.json` generated from the model
-  with schemars (serialisation contract), `rollover schema`, drift test.
-- **HTML report** (askama 0.14, MSRV-compatible): headline, system context, findings by
-  risk, components with dependencies, blind spots; CSP `default-src 'none';
-  style-src 'unsafe-inline'`, no JavaScript, control characters replaced, auto-escaping.
-- **`rollover.toml`** (`--config`): limits, report options (formats, fail-on,
-  reproducible), suppressions with rule, optional path glob and mandatory reason;
-  unknown keys rejected; command line wins; suppressed findings stay listed and do not
-  count towards status, summary or exit code; `rollover.toml.example`.
-- **Rule documentation**: `rollover rules --format text|markdown|json`;
-  `docs/rule-reference.md` generated, drift test.
-- **Tests**: 70 Rust tests (45 at the end of M1): linking order (rpath, runpath,
-  ld.so.conf includes, `$PLATFORM`, wrong-ABI skip), musl path file, non-libc providers,
-  per-object C library instances, guarded fallback against the bound library,
-  suppressions, HTML hostile-name snapshot (`crates/rollover-report/tests/`), CLI
-  end-to-end tests (JSON validated against the committed schema with a small validator,
-  byte-identical `--reproducible` output with 1, 8 and default threads, config files,
-  exit codes).
-- **Corpus**: `evaluate.py` checks three new criteria (libmix pairs, reproducible JSON,
-  HTML); the synthetic performance tree links every program against `lib/libc.so.6` and
-  three of 100 shared libraries.
-- **Fuzzing**: new target `loader_config` (ld.so.conf and musl path parsers, glob
-  matcher); CI runs it with the others.
-- Version `0.2.0`, CHANGELOG, README, ARCHITECTURE (status, 8.10, reports, CLI), RULES,
-  THREAT-MODEL (T3, T5, new T14) updated.
+- **`rollover-sandbox`** (decision D7: bubblewrap plus `prlimit`): user, IPC, PID,
+  network, UTS and cgroup namespaces; uid/gid 65534; no capabilities; new session;
+  minimal read-only host view (`/usr`, `/bin`, `/sbin`, `/lib*`, `/etc/ld.so.cache`,
+  `/etc/alternatives`, the tool's installation); read-only sandbox root; one writable
+  work directory; size-limited `/tmp`; cleared environment; per-process rlimits
+  (`FSIZE`, `NOFILE`, `CPU`, `AS`, `NPROC`); a watchdog for wall-clock time, output size
+  and entry count that kills the sandbox. `Sandbox::new` runs a test sandbox and fails
+  when it cannot be created; the CLI then refuses to unpack (exit status 3).
+- **`rollover-unpack`**: unblob 26.11.26 in the sandbox; chunk report parsing (chunks,
+  unknown stretches, problems, nested extraction reports); extraction status
+  `complete | partial | failed | limit`; root-file-system discovery that never follows
+  symlinks; kernel banners and embedded configurations outside the roots; superblocks at
+  chunk offsets; extracted files made readable by the owner; unblob's
+  `<file>_extract` directories inside the chosen root moved aside.
+- **`rollover-image`**: kernel banner and compiler triplet, `IKCFG_ST` configuration
+  (1 MiB cap), ext2/3/4, XFS, SquashFS superblocks, TZif version, BusyBox banner and
+  applet table, gpsd and mke2fs version strings. Real-tool tests against mkfs.ext4,
+  mkfs.xfs, mksquashfs and the host's busybox, mke2fs and gpsd.
+- **Rules** RO-KRN-003, RO-FS-001..004, RO-TZ-001, RO-NTP-001, RO-GPS-002 (now Medium
+  confidence), with failure mode, remediation and limits; RO-KRN-001/002 also from
+  banners of known word size. KB `[[component]]` facts (KB 2026.12.2).
+- **CLI**: images as `scan` input, `--rootfs`, `--work-dir`, `rollover unpack`,
+  `rollover diff`, `--format sarif`, `[unpack]` in `rollover.toml`.
+- **Reports**: `image` section, `input.rootfs`, `system.components`,
+  `system.zoneinfo`; SARIF 2.1.0; diff (`rollover.diff/1`); text/HTML context lines
+  (all sanitised; hostile-name snapshot extended to the new fields).
+- **Fix** (M1 bug found by the acceptance test): distribution baselines compared
+  "21.02.7" against "21.02" numerically and missed OpenWrt 21.02.x; now compared within
+  the series.
+- **Corpus**: `corpus/firmware.py` (synthetic OpenWrt-like images),
+  `corpus/evaluate-firmware.py` (upgrade pair + four bombs); CI job `unpack`; fuzz target
+  `image_facts`.
+- Docs: ARCHITECTURE (status, crates, 10, 11, 13.1, D7), THREAT-MODEL (T9, T13, sandbox
+  table), RESEARCH 11, RULES, README, CHANGELOG, corpus README. Version `0.3.0`.
+- Tests: 130 Rust tests (70 at the end of M2), all passing with
+  `ROLLOVER_REQUIRE_SANDBOX=1 ROLLOVER_REQUIRE_UNBLOB=1`.
 
-## Acceptance criteria (PLAN.md M2)
-
-Measured with `python3 corpus/evaluate.py` on all 18 toolchains (1,900 objects, all
-built locally in this session) and with `cargo test` on this machine (4 CPUs).
+## Acceptance criteria (PLAN.md M3)
 
 | Criterion | Result |
 |---|---|
-| mixed-ABI probe pairs detected in both directions | **met**: all 14 libmix pairs of the corpus (7 toolchains with both `time_t` widths: Ubuntu armhf and i686 glibc, Bootlin armv7, armv5, mips32, mips64-n32, powerpc glibc) get RO-LIB-002 on `mixmain` with a dependency on the neighbouring `libmix.so` found through `$ORIGIN` (DT_RUNPATH from Ubuntu's linker, DT_RPATH from Bootlin's): 7 `lib32-main64`, 7 `lib64-main32`; 0 RO-LIB-002 on any other object |
-| HTML snapshot tests with hostile file names pass | **met**: `crates/rollover-report/tests/html.rs` (markup, quotes, `</style>`, escape sequences, non-UTF-8 bytes in every input-derived field; byte snapshot plus structural checks: only template tags, no event-handler attributes, CSP present) and the CLI test on a scanned tree with a hostile file name; HTML of all 18 corpus root file systems has the CSP and no script element |
-| two runs give byte-identical JSON | **met**: 18/18 corpus root file systems identical between a run with the default thread count and one with `--jobs 1`; CLI test identical across default, 1 and 8 threads |
+| OpenWrt 21.02 vs 22.03 images of the same 32-bit target show time32 musl userland -> time64 | **met on synthetic images, not yet on real OpenWrt images.** `downloads.openwrt.org` is blocked by this environment's network policy (proxy 403; also no mirror reachable), so the real images could not be fetched. Stand-ins built by `corpus/firmware.py` (OpenWrt layout: uImage + LZMA, SquashFS root, ext4 data; armv7, musl 1.1.24 from Bootlin 2020.02-2 vs musl 1.2.5 from Bootlin 2024.05-1; corpus probes plus BusyBox/gpsd/mke2fs stand-ins). Result: old image musl without time64 entry points, RO-LIB-001, RO-BASE-001 (openwrt 21.02.7), time32 9 / time64 0 of 14 objects; new image musl with time64, no RO-LIB-001, time32 1 / time64 8; `rollover diff`: 8 objects time32 -> time64, 15 findings removed (RO-ABI-001 5 -> 0, RO-LIB-001, RO-BASE-001, RO-KRN-002, RO-FS-001, RO-FS-004, RO-GPS-002, RO-TZ-001 ...), kernels 5.4.238 -> 5.10.176 from the banners. The remaining time32 object in 22.03 is the `dlsym` probe (M1 behaviour). |
+| Extraction-bomb samples stay inside limits | **met.** Limits 64 MiB output, 5,000 entries, 32 MiB per file, 300 s. gzip of 2 GiB zeros: `partial` (7z killed by SIGXFSZ, reported), 33.6 MB written, largest file 32 MiB, 3.4 s. SquashFS with a 1 GiB sparse file: `partial`, 7 KB written. SquashFS with 20,200 entries: `limit` after 5,474 entries, 1.8 s. 20 nested gzip layers: `complete`, depth limit 10, 24 entries. Plus Rust tests: malicious symlinks (absolute, escaping, loops) never leave the extraction directory; wall-clock limit kills every process in the sandbox. |
 
-M1 criteria re-checked: still met (time ABI precision and recall 1.0 for every class;
-unknown rate 58.7 %; no time32 wall-clock probe `no-issue-found`; static probes
-`not-analysable`; uClibc-ng 1.0.43 flagged, 1.0.50 `unknown`).
-Performance: synthetic tree (10,000 files, 2,000 ELF objects, now with linking) in 1.9 s
-with `--jobs 4`, 7.1 s with `--jobs 1`, peak RSS 25 MiB.
-All CI jobs pass locally (table below); `loader_config` has not had a 1-hour run.
+To finish the first criterion: in an environment that can reach downloads.openwrt.org,
+fetch e.g. `armsr/armv7` (or `armvirt/32`) generic squashfs images of 21.02.7 and
+22.03.5, check them against the release `sha256sums`, and run
+`python3 corpus/evaluate-firmware.py --old OLD.bin --new NEW.bin`. Never commit them.
+
+M1/M2 criteria re-checked on the CI corpus subset (7 toolchains, 791 objects): all 9
+evaluation criteria ok, precision/recall 1.0. Perf: synthetic tree in 1.7 s with 4 jobs.
 
 ## Local CI results
 
-GitHub Actions did not start any job on this branch (account billing: "recent account
-payments have failed or your spending limit needs to be increased"). Every job of
-`.github/workflows/ci.yml` was therefore run locally on 2026-12-09 on commit a82b8e0 (code
-identical to the pushed head; later commits change only docs), Ubuntu 24.04, 4 CPUs,
-Rust stable 1.97 (+ 1.85 for MSRV, nightly for fuzzing), `RUSTFLAGS=-D warnings`.
+GitHub Actions still cannot start jobs (account billing). Every job of
+`.github/workflows/ci.yml`, including the new `unpack` job, was run locally on
+2026-12-09 on commit cf77afc (later commits change only docs), Ubuntu 24.04 container
+(running as root), 4 CPUs, Rust 1.97 stable, 1.85, nightly; `RUSTFLAGS=-D warnings`.
 
 | CI job | Command(s) | Result |
 |---|---|---|
 | fmt | `cargo fmt --all --check` | pass |
-| clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` | pass, no warnings |
-| test | `cargo test --workspace --locked`; `cargo run --locked -p rollover-cli -- --version`; `python3 tools/check-deps.py` | pass: 70 tests, 0 failed; `rollover 0.2.0`; dependency rules ok (7 crates) |
+| clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` | pass |
+| test | `cargo test --workspace --locked`; `cargo run --locked -p rollover-cli -- --version`; `python3 tools/check-deps.py` | pass: 130 tests; `rollover 0.3.0`; dependency rules ok (10 crates) |
 | msrv | `cargo +1.85 check --workspace --all-targets --locked` | pass |
-| deny | `cargo deny --locked check advisories bans licenses sources` (cargo-deny 0.22.3) | pass (warnings only: duplicate `syn`, `winnow`) |
-| audit | `cargo audit --deny warnings` (cargo-audit 0.23.0, 1,630 advisories) | pass, 73 crates, no findings |
-| corpus | `python3 corpus/gen-expected.py --check`; `python3 corpus/build.py` (all 18 toolchains, a superset of the CI subset); `python3 corpus/verify.py`; `cargo build --release --locked -p rollover-cli`; `python3 corpus/evaluate.py`; `cargo test --locked -p rollover-elf --test corpus` | pass: 1,900 objects built, 0 mismatches; all 9 evaluation criteria ok (libmix pairs 7 + 7, byte-identical reruns 18/18, HTML 18/18); corpus test ok |
-| kb-reproducible | `python3 tools/kbgen.py -o OUT`; `diff -u data/time-symbols.toml OUT` | pass: no difference (glibc 92, musl 63) |
-| perf | `cargo run --release --locked -p rollover-analysis --example synth-tree -- DIR`; `rollover scan DIR --jobs 4 --format json --fail-on never` | pass: 3,519 ms right after writing the tree (limit 10,000 ms); 1.9 s on a warm repeat |
-| fuzz | `cargo +nightly fuzz run -O T -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10` for each target | pass, no crash: elf_facts 1.04 M runs, dynamic_segment 1.55 M, saferoot_resolver 1.43 M, loader_config 0.36 M |
+| deny | `cargo deny --locked check advisories bans licenses sources` (0.22.3) | pass (warnings: duplicate `syn`, `winnow`, as in M2) |
+| audit | `cargo audit --deny warnings` (0.23.0, 1,630 advisories) | pass, 81 crates |
+| corpus | `gen-expected.py --check`; `build.py` for the CI subset (ubuntu armhf/i686/x86_64 glibc, x86_64 musl, Bootlin armv7 musl, mips32el uClibc-ng new/old); `verify.py`; release build; `evaluate.py`; `cargo test -p rollover-elf --test corpus` | pass: 0 mismatches; all 9 criteria ok; corpus test ok |
+| kb-reproducible | `python3 tools/kbgen.py -o OUT`; `diff -u data/time-symbols.toml OUT` | pass |
+| perf | `synth-tree`; `rollover scan --jobs 4` | pass: 1,780 ms (limit 10,000) |
+| fuzz | `cargo +nightly fuzz run -O T -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10` | pass, no crash: elf_facts 1.62 M runs, dynamic_segment 3.50 M, saferoot_resolver 2.04 M, loader_config 0.82 M, image_facts 1.55 M |
+| unpack (new) | `ROLLOVER_REQUIRE_SANDBOX=1 ROLLOVER_REQUIRE_UNBLOB=1 cargo test --locked -p rollover-sandbox -p rollover-image -p rollover-unpack -p rollover-cli`; `corpus/firmware.py`; `corpus/evaluate-firmware.py` | pass: all tests run (none skipped); M3 criteria all met (synthetic images) |
+
+The sandbox tests were also run as an unprivileged user (uid 65534, `setpriv`): 12/12
+pass, including the process limit that the kernel does not apply to root.
+
+## Environment notes for this session
+
+- unblob 26.11.26 from PyPI in a venv; extractors from Ubuntu packages. Installing the
+  sasquatch `.deb` and building sasquatch or BusyBox from source were refused by this
+  session's tool policy, so `tools/sasquatch-compat.sh` (unsquashfs wrapper, standard
+  little-endian SquashFS 4 only) stood in for sasquatch, and BusyBox/gpsd/mke2fs in the
+  test images are stand-ins (`corpus/firmware/*.c`) reproducing the version strings.
+  The parsers were checked against real Ubuntu busybox 1.36.1, mke2fs 1.47.0 and gpsd
+  3.25 binaries (`crates/rollover-image/tests/real_tools.rs`).
+- The CI `unpack` job sets `kernel.apparmor_restrict_unprivileged_userns=0` for
+  bubblewrap on Ubuntu 24.04 runners; not verified on a runner (Actions unavailable).
 
 ## Open issues
 
-1. **Scope model**: a shared library is bound in its own scope, not in each program's;
-   symbol interposition by a program or by libraries loaded before it is not modelled.
-   `LD_LIBRARY_PATH`, `ld.so.cache`, glibc-hwcaps subdirectories and `$PLATFORM` are not
-   used (environment- or build-dependent).
-2. **glibc default directories** are approximated (multiarch `*-linux-*` directories,
-   `lib64` on 64-bit ABIs, `lib`, `usr/lib`); a distribution with a different built-in
-   list could resolve differently when several compatible copies of a library exist.
-3. **RO-LIB-002** pairs only `Time32` with `Time64`; `Mixed` objects are not paired, and
-   only direct bindings are checked.
-4. From M1, still open: uClibc-ng time64 off/on pair not in the corpus; static-pie
-   missing on several toolchains; Go and Rust detection tested with synthetic inputs only;
-   musl version not reported; macOS untested; Ubuntu apt pins can break the corpus job
-   (PLAN R7); x86-64 compat `struct utmp` not labelled. (M1 issue 5, several C library
-   instances, is resolved by the linking model.)
-5. `cargo deny` warns about duplicate `winnow` (toml 0.9 vs askama's parser) and `syn`
-   2/3 (askama vs `ref-cast-impl` via schemars) versions; build-time only, warnings only.
-6. The M1 fuzzers' 1-hour runs passed (3,601 s each, no crash; recorded on `main` in
-   ca78f00); the new `loader_config` target has had only 60 s smoke runs and needs its
-   1-hour run before v1.0.
-7. `--rootfs` is deferred to M3 (it belongs to root-file-system discovery in images).
+1. **Real OpenWrt images not tested** (network policy, see above); likewise real vendor
+   images and sasquatch's vendor SquashFS variants.
+2. **One root per run**: `--rootfs` takes one directory; the design's repeated
+   `--rootfs` is not built. Further roots are listed and named in RO-META-002.
+3. **Watchdog limits are polled** (100 ms): a fast writer overshoots by one interval
+   (observed: 5,474 entries for a 5,000 limit). Directories an extractor makes
+   unreadable during extraction are not counted until fixed afterwards.
+4. **No seccomp filter** in the unpack sandbox (planned with the M4 execution sandbox);
+   `RLIMIT_NPROC` has no effect when Rollover runs as root.
+5. **Kernel word size** needs an embedded configuration or a compiler triplet in the
+   banner; otherwise RO-KRN-001/002 are not evaluated for that kernel (noted in
+   RO-META-002). RO-KRN-003 needs `CONFIG_IKCONFIG`, which most vendor kernels lack.
+6. **Component versions** come from strings (gpsd and mke2fs Medium confidence);
+   backported fixes are invisible. Only BusyBox, gpsd and e2fsprogs are recognised.
+7. **File systems inside a root** (image files stored in the root) are not parsed; JFFS2,
+   FAT, exFAT only from unblob handler names (unblob has no XFS or exFAT handler; XFS is
+   found by probing unknown stretches).
+8. `corpus/firmware.py` images are not byte-reproducible (tool timestamps); the
+   evaluation does not depend on their hashes.
+9. From M2, still open: scope model (no interposition), glibc default directories
+   approximated, RO-LIB-002 pairs only Time32/Time64; musl version not reported (the
+   synthetic images show "musl ?"); uClibc-ng time64 pair missing from the corpus;
+   `loader_config` and now `image_facts` need their 1-hour fuzz runs before v1.0.
 
 ## Next step
 
-Merge `m2-linking-reports` into `main` (CI green, or on the local results above while
-Actions cannot start jobs), then start **M3 - Firmware
-images (v0.3)** on branch `m3-firmware-images` in a fresh session from `main`: decide the
-sandbox dependency (bubblewrap proposed, PLAN "Open decisions"), build `rollover-sandbox`,
-`rollover-unpack` (unblob in the sandbox with size, file-count and time limits, chunk
-report parsing, root-file-system discovery, `--rootfs` override) and `rollover-image`
-(kernel banner and embedded config, ext2/3/4 and XFS superblocks, TZif), component
-versions (BusyBox, gpsd, e2fsprogs) with rules RO-KRN-003, RO-FS-001..004, RO-TZ-001,
-RO-NTP-001, RO-GPS-002, `rollover diff` and SARIF output; acceptance: OpenWrt 21.02 vs
-22.03 images of one 32-bit target show the time32 musl userland -> time64 change, and
-extraction-bomb samples stay inside the limits.
+Merge `m3-firmware-images` into `main` (on the local results above while Actions cannot
+start jobs), then start **M4 - Dynamic confirmation (v0.4)** on branch
+`m4-dynamic-confirmation` in a fresh session from `main`: first the one-week spike
+(PLAN M4 step 1: which guest time syscalls QEMU user mode serves through interposable
+host libc calls, measured with a shim; go/no-go between the host-side shim, D8, and
+full-system emulation), then the execution sandbox built on `rollover-sandbox` (add the
+seccomp deny-list and the settings of THREAT-MODEL "Sandbox specification (v2)"), the
+qemu runner, probes (epoch, clock, filetime, ntp, bin), fake NTP server, strace parsing,
+evidence merge and RO-DYN-001..005. If network access allows, close open issue 1 first
+by running `corpus/evaluate-firmware.py` on real OpenWrt 21.02/22.03 images.
