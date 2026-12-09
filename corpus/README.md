@@ -1,0 +1,48 @@
+# Tier 1 corpus
+
+Synthetic probe binaries with known answers (docs/PLAN.md, "Validation corpus"). Nothing
+built here is committed; `corpus/out/` and `corpus/toolchains/` are ignored by git.
+
+| File | Purpose |
+|---|---|
+| `toolchains.toml` | pinned toolchains (Ubuntu packages, Bootlin tarballs with SHA-256) and their facts |
+| `probes/` | probe sources: one C file per time-usage pattern, `chrono.cpp`, `libmix/` |
+| `matrix.py` | the matrix: flag sets, linking, stripping, probes, expected time_t width |
+| `fetch-toolchains.py` | downloads tarball toolchains and checks SHA-256; `--apt` prints the pinned apt command; `--pin` records a publisher checksum |
+| `build.py` | checks each toolchain's facts against the toolchain itself, then builds the matrix into `out/` with `out/manifest.json` |
+| `sstrip.py` | minimal `sstrip` used when ELFkickers' `sstrip` is not installed |
+| `gen-expected.py` | writes `expected.toml` from the matrix (`--check` for CI) |
+| `expected.toml` | generated labels: `time_bits` (ground truth), `time_abi` (what a symbol-level classifier must say), `hazards` |
+| `verify.py` | independent readelf-based cross-check of built files against `expected.toml` |
+
+Python 3.12 or later, standard library only.
+
+## Quick start (Ubuntu 24.04)
+
+```sh
+sudo $(python3 corpus/fetch-toolchains.py --apt)   # pinned cross compilers
+python3 corpus/fetch-toolchains.py                 # tarball toolchains with pinned sha256
+python3 corpus/build.py                            # every installed toolchain
+python3 corpus/verify.py
+```
+
+## Adding a toolchain
+
+1. Add a `[[toolchain]]` entry. For a tarball, leave `sha256 = ""` and run
+   `python3 corpus/fetch-toolchains.py --pin NAME` where the host is reachable; review the
+   diff. Never type a checksum in by hand.
+2. Fetch it, then fill in the facts (`libc_version`, `default_time_bits`, `static`,
+   `static_pie`, `cxx`, and `uclibc_time64` for uClibc-ng). `build.py` refuses to build
+   when the C library version, default `time_t` width or uClibc-ng time64 switch disagree
+   with the toolchain's headers.
+3. `python3 corpus/build.py NAME && python3 corpus/gen-expected.py && python3 corpus/verify.py NAME`,
+   then set `verified = true`.
+
+## Notes from the first builds
+
+- Ubuntu 24.04's armhf GCC predefines `_TIME_BITS=64`; its "default" builds are time64 and
+  the `time32` flag set (`-U_TIME_BITS -U_FILE_OFFSET_BITS`) produces the legacy ABI.
+- Legacy symbols can carry a `GLIBC_2.34` version (for example `sem_timedwait@GLIBC_2.34`
+  after the libpthread merge), so a symbol version >= 2.34 does not imply time64.
+- binutils 2.42 `readelf -D` lists no symbols for `sstrip`ed files that only have
+  `DT_GNU_HASH`; `verify.py` checks those through their unstripped sibling.
