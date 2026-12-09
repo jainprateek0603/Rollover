@@ -15,6 +15,7 @@ ALLOWED = {
     "rollover-kb": {"rollover-model"},
     "rollover-analysis": {"rollover-model", "rollover-fs", "rollover-elf", "rollover-kb"},
     "rollover-report": {"rollover-model"},
+    "rollover-sandbox": set(),
     "rollover-cli": {
         "rollover-model", "rollover-fs", "rollover-elf", "rollover-kb",
         "rollover-analysis", "rollover-report",

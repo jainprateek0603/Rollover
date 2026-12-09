@@ -19,6 +19,7 @@ rollover-elf = { path = "crates/rollover-elf" }
 rollover-kb = { path = "crates/rollover-kb" }
 rollover-analysis = { path = "crates/rollover-analysis" }
 rollover-report = { path = "crates/rollover-report" }
+rollover-sandbox = { path = "crates/rollover-sandbox" }
 askama = { version = "0.14", default-features = false, features = ["derive", "std"] }
 clap = { version = "4", default-features = false, features = ["std", "help", "usage", "error-context", "derive"] }
 goblin = { version = "0.10", default-features = false, features = ["std", "elf32", "elf64", "endian_fd"] }
