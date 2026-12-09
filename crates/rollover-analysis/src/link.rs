@@ -288,9 +288,10 @@ impl<'a> Linker<'a> {
             && is_linkable(b)
     }
 
-    /// Expands `$ORIGIN`, `$LIB` (and the `${...}` forms) in one search-path entry.
-    /// Entries with `$PLATFORM` or other unknown tokens are skipped (`None`).
-    fn expand(&self, entry: &[u8], origin: &[u8], is64: bool) -> Option<Vec<u8>> {
+    /// Expands `$ORIGIN` and, except for musl (which knows only `$ORIGIN`), `$LIB` (and
+    /// the `${...}` forms) in one search-path entry. Entries with `$PLATFORM` or other
+    /// tokens are skipped (`None`).
+    fn expand(&self, entry: &[u8], origin: &[u8], is64: bool, musl: bool) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(entry.len());
         let mut i = 0;
         while i < entry.len() {
@@ -315,7 +316,7 @@ impl<'a> Linker<'a> {
                     out.push(b'/');
                     out.extend_from_slice(origin);
                 }
-                b"LIB" => out.extend_from_slice(if is64 { b"lib64" } else { b"lib" }),
+                b"LIB" if !musl => out.extend_from_slice(if is64 { b"lib64" } else { b"lib" }),
                 _ => return None,
             }
             i += 1 + used;
@@ -394,6 +395,7 @@ impl<'a> Linker<'a> {
         name: &[u8],
     ) -> Option<(usize, Vec<u8>, LinkSource)> {
         let is64 = self.objects[root].facts.class.bits() == 64;
+        let musl = family == Some(LibcFamily::Musl);
         if name.contains(&b'/') {
             let rel = self.tree.resolve(name).ok()?;
             let idx = *self.by_path.get(rel.as_slice())?;
@@ -406,7 +408,7 @@ impl<'a> Linker<'a> {
             let origin = parent(&l.load_path);
             list(&self.objects[l.object].facts)
                 .iter()
-                .filter_map(|e| self.expand(e.as_bytes(), &origin, is64))
+                .filter_map(|e| self.expand(e.as_bytes(), &origin, is64, musl))
                 .collect::<Vec<_>>()
         };
         let chain = |start: usize| {
