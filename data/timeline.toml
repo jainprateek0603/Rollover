@@ -1,0 +1,120 @@
+# Version facts used by the rules: C libraries, kernel, distribution baselines, language
+# runtimes. Hand-maintained; every entry carries `source` and the date it was `verified`.
+# The facts and their sources are discussed in docs/RESEARCH.md (section in `research`).
+
+[meta]
+# Version of the knowledge base as a whole (all files in data/); bump on any change.
+version = "2026.12.1"
+
+# ---- C libraries ---------------------------------------------------------------------
+# time64_since      first release with time64 entry points (glibc, musl) or with the
+#                   UCLIBC_USE_TIME64 switch (uClibc-ng)
+# eoverflow_since   first release whose legacy 32-bit wrappers fail with EOVERFLOW instead
+#                   of passing truncated values on (absent: not established)
+
+[[libc]]
+family = "glibc"
+time64_since = "2.34"
+eoverflow_since = "2.34"
+research = "2.1"
+source = "https://snapshots.sourceware.org/glibc/trunk/latest/manual/html_node/64_002dbit-time-symbol-handling.html"
+verified = "2026-12-09"
+
+[[libc]]
+family = "musl"
+time64_since = "1.2.0"
+eoverflow_since = "1.2.0"
+research = "2.2"
+source = "https://musl.libc.org/time64.html"
+verified = "2026-12-09"
+
+[[libc]]
+family = "uclibc-ng"
+time64_since = "1.0.46"
+research = "2.3"
+source = "https://github.com/wbx-github/uclibc-ng (extra/Configs/Config.in, release tags)"
+verified = "2026-12-09"
+
+# ---- Kernel --------------------------------------------------------------------------
+
+[[kernel]]
+key = "time64-syscalls"
+version = "5.1"
+note = "first release with the time64 system calls (403-423) for 32-bit ABIs"
+research = "4"
+source = "Linux 5.1 (syscall tables, kernel/time/time.c)"
+verified = "2026-12-09"
+
+[[kernel]]
+key = "time64-complete"
+version = "5.6"
+note = "first release with complete time64 support for 32-bit userland"
+research = "4"
+source = "Linux 5.6 release (March 2020)"
+verified = "2026-12-09"
+
+# ---- Distribution baselines (RO-BASE-001) ---------------------------------------------
+# distro        os-release ID
+# max_version   newest VERSION_ID with a 32-bit time_t userland (absent: every version)
+# abis          ABI ids from data/abi.toml the baseline applies to; "per-libc" means every
+#               ABI whose time_t width depends on the C library (the 32-bit ones)
+
+[[baseline]]
+key = "openwrt-21.02"
+distro = "openwrt"
+max_version = "21.02"
+abis = ["per-libc"]
+note = "OpenWrt up to 21.02 uses musl 1.1.x; 22.03 moved to musl 1.2 (64-bit time_t)"
+research = "9"
+source = "https://openwrt.org/releases/22.03/notes-22.03.0"
+verified = "2026-12-09"
+
+[[baseline]]
+key = "debian-12-32bit"
+distro = "debian"
+max_version = "12"
+abis = ["per-libc"]
+note = "Debian 12 and earlier use 32-bit time_t on 32-bit architectures"
+research = "9"
+source = "https://wiki.debian.org/ReleaseGoals/64bit-time"
+verified = "2026-12-09"
+
+[[baseline]]
+key = "debian-i386"
+distro = "debian"
+abis = ["i386"]
+note = "Debian keeps 32-bit time_t on i386 in every release, for old binaries"
+research = "9"
+source = "https://wiki.debian.org/ReleaseGoals/64bit-time"
+verified = "2026-12-09"
+
+[[baseline]]
+key = "ubuntu-armhf-23.10"
+distro = "ubuntu"
+max_version = "23.10"
+abis = ["arm"]
+note = "Ubuntu armhf moved to 64-bit time_t in 24.04"
+research = "9"
+source = "https://lists.ubuntu.com/archives/ubuntu-devel-announce/2024-March/001344.html"
+verified = "2026-12-09"
+
+[[baseline]]
+key = "android-32bit"
+distro = "android"
+abis = ["per-libc"]
+note = "32-bit Android keeps 32-bit time_t"
+research = "2.4"
+source = "https://android.googlesource.com/platform/bionic/+/main/docs/32-bit-abi.md"
+verified = "2026-12-09"
+
+# ---- Language runtimes ---------------------------------------------------------------
+
+[[runtime]]
+key = "go-32bit-timespec"
+runtime = "go"
+goarch = ["386", "arm", "mips", "mipsle"]
+checked = "Go master, December 2026"
+note = "syscall.Timespec is {Sec int32; Nsec int32}: file times and time-setting break in 2038; runtime.walltime zero-extends 32-bit seconds, so the wall clock holds until 2106"
+research = "7.1"
+source = "https://github.com/golang/go/issues/60248"
+verified = "2026-12-09"
