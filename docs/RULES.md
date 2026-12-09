@@ -97,7 +97,7 @@ current `zic`; glibc >= 2.40 or a wtmp replacement.
 | RO-NTP-001 | BusyBox < 1.37.0 with the `ntpd` applet (era 0 assumed) | High | High | 2036 | v2 |
 | RO-NTP-002 | NTP offset constant present, no known era handling (heuristic) | Low | Low | 2036 | v3 |
 | RO-GPS-001 | GPS time consumer present (gpsd, NTP refclock driver, ts2phc): device depends on a receiver whose week-number pivot is unknown | Info | Medium | receiver-specific | v3 |
-| RO-GPS-002 | gpsd 3.20-3.22 (jumped back 1024 weeks in October 2021) | Medium | High | now | v2 |
+| RO-GPS-002 | gpsd 3.20-3.22 (jumped back 1024 weeks in October 2021) | Medium | Medium | now | v2 |
 
 Remediation: BusyBox >= 1.37.0 or backport commit `85acf71d`; gpsd >= 3.23.1; ask the
 receiver vendor for the week-number pivot date.

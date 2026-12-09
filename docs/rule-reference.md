@@ -35,7 +35,7 @@ sources behind each rule are in [RULES.md](RULES.md) and [RESEARCH.md](RESEARCH.
 | [RO-NTP-001](#ro-ntp-001) | BusyBox ntpd before 1.37.0 | high | high | ntp2036 | v0.3 |
 | [RO-NTP-002](#ro-ntp-002) | NTP offset constant without era handling | low | low | ntp2036 | v0.5 |
 | [RO-GPS-001](#ro-gps-001) | GPS time consumer | info | medium | wnro2038 | v0.5 |
-| [RO-GPS-002](#ro-gps-002) | gpsd 3.20-3.22 | medium | high | already-now | v0.3 |
+| [RO-GPS-002](#ro-gps-002) | gpsd 3.20-3.22 | medium | medium | already-now | v0.3 |
 | [RO-DYN-001](#ro-dyn-001) | epoch probe failed | high | high | unix2038 | v0.4 |
 | [RO-DYN-002](#ro-dyn-002) | clock probe failed | high | high | unix2038 | v0.4 |
 | [RO-DYN-003](#ro-dyn-003) | filetime probe failed | medium | high | unix2038 | v0.4 |
@@ -191,7 +191,7 @@ sources behind each rule are in [RULES.md](RULES.md) and [RESEARCH.md](RESEARCH.
 
 **32-bit kernel older than 5.1**
 
-- Trigger: A 32-bit kernel older than Linux 5.1 (from kernel module vermagic): no time64 system calls.
+- Trigger: A 32-bit kernel older than Linux 5.1 (from kernel module vermagic, or from the version banner of a kernel in a firmware image whose word size is known): no time64 system calls.
 - Failure mode: The whole system fails in 2038; time64 userland cannot run on it.
 - Remediation: Kernel 5.6 or later (prefer a maintained LTS).
 
@@ -199,44 +199,60 @@ sources behind each rule are in [RULES.md](RULES.md) and [RESEARCH.md](RESEARCH.
 
 **32-bit kernel 5.1-5.5**
 
-- Trigger: A 32-bit kernel from Linux 5.1 to 5.5 (from kernel module vermagic): time64 support incomplete.
+- Trigger: A 32-bit kernel from Linux 5.1 to 5.5 (from kernel module vermagic or a version banner): time64 support incomplete.
 - Remediation: Kernel 5.6 or later (prefer a maintained LTS).
 
 ## RO-KRN-003
 
 **CONFIG_COMPAT_32BIT_TIME=n with time32 objects**
 
-- Trigger: Kernel built without the legacy time calls while time32 objects exist: they fail with ENOSYS now.
+- Trigger: The embedded configuration of a kernel in the image says `# CONFIG_COMPAT_32BIT_TIME is not set` while the analysed root has time32 or mixed objects.
+- Failure mode: The legacy 32-bit time system calls are not built in: time32 objects get ENOSYS from them today.
+- Remediation: Rebuild the time32 objects for time64, or enable CONFIG_COMPAT_32BIT_TIME.
+- Limits: Needs CONFIG_IKCONFIG in the kernel; without an embedded configuration the rule cannot fire. Kernels before 5.1 have no such option and always serve the 32-bit calls.
 
 ## RO-FS-001
 
 **ext2/3/4 with 128-byte inodes**
 
-- Trigger: ext2/3/4 image with 128-byte inodes.
+- Trigger: ext2/3/4 file system in the image whose superblock gives 128-byte inodes.
+- Failure mode: 128-byte inodes have no extra timestamp bits: file times cannot go past 2038-01-19.
+- Remediation: Recreate the file system with 256-byte inodes (mke2fs -I 256), or run tune2fs -I 256 offline after a backup.
+- Limits: Only file systems at chunk offsets the extractor reports, or at the start of the image, are parsed; file-system images stored as files inside a root are not.
 
 ## RO-FS-002
 
 **XFS without bigtime**
 
-- Trigger: XFS image without bigtime.
+- Trigger: XFS file system in the image without the bigtime feature (version 4, or version 5 with the bit clear).
+- Failure mode: Inode timestamps are 32-bit seconds: file times cannot go past 2038-01-19.
+- Remediation: xfs_admin -O bigtime=1 on the unmounted file system (xfsprogs >= 5.11); version 4 file systems must be recreated.
+- Limits: unblob has no XFS handler: Rollover probes the start of the image and of every unidentified stretch.
 
 ## RO-FS-003
 
 **File system limited to 2106/2107**
 
-- Trigger: squashfs, jffs2, FAT or exFAT.
+- Trigger: SquashFS (from its superblock), or JFFS2, FAT or exFAT (from the extractor's handler name) in the image.
+- Failure mode: Timestamps are unsigned 32-bit seconds (FAT: years up to 2107); no 2038 problem.
 
 ## RO-FS-004
 
 **Old mke2fs**
 
-- Trigger: mke2fs from e2fsprogs < 1.46.4 in the image.
+- Trigger: mke2fs (or mkfs.ext2/3/4) from e2fsprogs < 1.46.4 in the root, version read from its strings.
+- Failure mode: File systems the device creates at run time (small data partitions, SD cards) get 128-byte inodes and stop at 2038.
+- Remediation: e2fsprogs >= 1.46.4, or pass -I 256 wherever the device runs mke2fs.
+- Limits: The version is the 1.x.y string closest to mke2fs's version format; a modified build can carry a misleading string (Medium confidence).
 
 ## RO-TZ-001
 
 **TZif version 1 only**
 
-- Trigger: Zoneinfo files are TZif version 1 only: no rules after 2037.
+- Trigger: Every TZif file under usr/share/zoneinfo of the root is version 1.
+- Failure mode: Version 1 files carry only 32-bit transition times and no POSIX TZ footer: there are no rules after 2037, and what a reader does then depends on the reader.
+- Remediation: Regenerate the zoneinfo files with a current zic (version 2 or later data).
+- Limits: Only usr/share/zoneinfo is searched (up to 5,000 TZif files); systems that use a TZ string (OpenWrt) have no zoneinfo to check.
 
 ## RO-UTMP-001
 
@@ -248,7 +264,10 @@ sources behind each rule are in [RULES.md](RULES.md) and [RESEARCH.md](RESEARCH.
 
 **BusyBox ntpd before 1.37.0**
 
-- Trigger: BusyBox < 1.37.0 with the ntpd applet (era 0 assumed).
+- Trigger: BusyBox < 1.37.0 (version from its banner) whose applet table lists ntpd.
+- Failure mode: ntpd assumes NTP era 0 (1900-2036): server times after 2036-02-07 are read as dates in the past, and the clock is set to them.
+- Remediation: BusyBox >= 1.37.0, or backport commit 85acf71d.
+- Limits: Distributions may have backported the fix without changing the version; check the build's patches.
 
 ## RO-NTP-002
 
@@ -266,7 +285,10 @@ sources behind each rule are in [RULES.md](RULES.md) and [RESEARCH.md](RESEARCH.
 
 **gpsd 3.20-3.22**
 
-- Trigger: gpsd 3.20-3.22 (jumped back 1024 weeks in October 2021).
+- Trigger: gpsd 3.20-3.22 in the root (jumped back 1024 weeks in October 2021).
+- Failure mode: Reported times are 1024 weeks (about 19.6 years) in the past since 2021-10-24.
+- Remediation: gpsd >= 3.23.1.
+- Limits: The version is the 3.x string closest to gpsd's -V format (Medium confidence).
 
 ## RO-DYN-001
 
