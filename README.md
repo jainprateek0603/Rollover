@@ -13,9 +13,10 @@ needing source code:
 | GPS week number (10-bit) rolls over | 2038-11-21 00:00:00 GPS time |
 | Unsigned 32-bit seconds overflow | 2106-02-07 06:28:15 |
 
-> **Status: v0.1 (milestone M1, static core).** Scans a root file system directory or a
-> single ELF file: C library and ABI detection, per-object time ABI, JSON and text output.
-> Next: linking graph, HTML report and suppressions (v0.2), see [docs/PLAN.md](docs/PLAN.md).
+> **Status: v0.2 (milestone M2, linking and reports).** Scans a root file system directory
+> or a single ELF file: C library and ABI detection, per-object time ABI, the dynamic
+> linking graph with mixed-ABI findings, JSON, HTML and text output, suppressions.
+> Next: firmware images (v0.3), see [docs/PLAN.md](docs/PLAN.md).
 > Progress: [docs/STATUS.md](docs/STATUS.md).
 
 ## Why
@@ -44,38 +45,46 @@ mixed, none observed, unknown), plus findings. Each finding has a rule ID, risk,
 the rollover date it concerns, the evidence (for example the import `clock_gettime` with
 version `GLIBC_2.4`), the expected failure and a remediation. For the system: the C
 library and whether it has time64 entry points, the distribution and the kernel version
-(from module `vermagic`). Linking between time32 and time64 objects (v0.2), file systems,
-time-zone data, NTP and GPS components (v0.3 and later) follow.
+(from module `vermagic`). Libraries are found the way the C library's loader would find
+them inside the root file system (`DT_RPATH`, `DT_RUNPATH`, `ld.so.conf`, musl's path
+file, default directories, `$ORIGIN`); imports are bound to the library that defines
+them, so a time64 program using a time32 library (or the reverse) is reported, and each
+program is judged against the C library it actually loads. File systems, time-zone data,
+NTP and GPS components (v0.3 and later) follow.
 
 There is deliberately **no "safe" label**: the clean result is "no issue found", always
 listed with what could not be checked.
 
-Example (a small armhf root file system built from the test corpus):
+Example (a small armhf root file system built from the test corpus; `sensord` is a
+time64 program that uses a time32 library through `DT_RUNPATH $ORIGIN`):
 
 ```
 $ rollover scan demo
-Rollover 0.1.0 report for demo
+Rollover 0.2.0 report for demo
 Knowledge base 2026.12.1 (8ba02fa9cc5b)
 
 System
-  C library: glibc 2.39 at lib/libc.so.6 (time64: yes; used by 5 objects)
+  C library: glibc 2.39 at lib/libc.so.6 (time64: yes; bound by 7 objects)
   Distribution: debian 12
 
-Objects: 6 ELF objects (6 files): 2 at risk, 1 to review, 2 no issue found, 1 not analysable
-Time ABI: time32 2, time64 1, none-observed 2, unknown 1
+Objects: 8 ELF objects (8 files): 3 at risk, 1 to review, 3 no issue found, 1 not analysable
+Time ABI: time32 3, time64 2, none-observed 2, unknown 1
 
 System findings
   RO-BASE-001 Distribution baseline implies 32-bit time_t (info/low)
 
 At risk
+  opt/sensor/libmix.so  [time32, arm]
+      RO-ABI-001 32-bit time_t object reads or sets the wall clock (high/high): clock_gettime
   usr/bin/logger  [time32, arm]
       RO-ABI-003 32-bit time_t object converts calendar time (medium/high): localtime, mktime
   usr/bin/ntpclient  [time32, arm]
       RO-ABI-001 32-bit time_t object reads or sets the wall clock (high/high): clock_gettime, gettimeofday, time
 
 Review
-  usr/bin/plugin  [none-observed, arm]
-      RO-ABI-010 Time function looked up by name at run time (medium/low): dlsym, "clock_gettime"
+  opt/sensor/sensord  [time64, arm]
+      RO-LIB-002 Mixed-ABI library edge (medium/low): -> opt/sensor/libmix.so
+      RO-LIB-003 Inherited exposure from a library (low/low): -> opt/sensor/libmix.so
 
 Not analysable: 1 (static-no-imports 1)
 Blind spots (RO-META-002): dlopen()/LD_PRELOAD, custom 32-bit time storage, far-future arithmetic, protocol fields.
@@ -87,23 +96,41 @@ Highest risk: high
 Build with Rust 1.85 or later: `cargo build --release` gives `target/release/rollover`.
 
 ```
-rollover scan <PATH> [--format text|json]... [-o DIR] [--fail-on high|medium|low|never]
-                     [--jobs N] [--max-file-size SIZE] [--kb DIR] [--reproducible]
+rollover scan <PATH> [--format text|json|html]... [-o DIR] [--fail-on high|medium|low|never]
+                     [--jobs N] [--max-file-size SIZE] [--kb DIR] [--config FILE]
+                     [--reproducible]
 rollover explain <RULE-ID>
+rollover rules [--format text|markdown|json]
+rollover schema
 rollover kb (list | show <KEY> | verify) [--kb DIR]
 ```
 
 `PATH` is a root file system directory or one ELF file. Without `-o` the report goes to
 standard output (text by default); with `-o DIR` each `--format` is written to
-`DIR/report.txt` or `DIR/report.json`. The JSON report (`rollover.report/1`) is the
-canonical output. Exit status: 0 no finding at or above `--fail-on` (default `high`),
-1 such findings exist, 2 usage or configuration error, 3 the analysis could not run.
-Static analysis never executes anything from the input.
+`DIR/report.txt`, `DIR/report.json` or `DIR/report.html`. The JSON report
+(`rollover.report/1`, schema in [schema/report.schema.json](schema/report.schema.json),
+also printed by `rollover schema`) is the canonical output; the HTML report is one
+self-contained file without JavaScript. With `--reproducible` two runs on the same input
+give byte-identical reports. Exit status: 0 no unsuppressed finding at or above
+`--fail-on` (default `high`), 1 such findings exist, 2 usage or configuration error,
+3 the analysis could not run. Static analysis never executes anything from the input.
+
+`--config FILE` reads limits, report options and suppressions from a TOML file (see
+[rollover.toml.example](rollover.toml.example)); command-line options win over it.
+A suppression names a rule, optionally a path glob, and a mandatory reason; suppressed
+findings stay in the reports, marked with the reason, and no longer count towards object
+status, summary or exit status. The configuration is never read from the scanned tree.
+
+`rollover rules` lists every rule; [docs/rule-reference.md](docs/rule-reference.md) is its
+Markdown output.
 
 ## What it cannot see
 
 - Time stored in the program's own 32-bit fields, file formats or network protocols.
-- Code reached only through `dlopen` or `LD_PRELOAD`.
+- Code reached only through `dlopen` or `LD_PRELOAD`, and environment-dependent library
+  search (`LD_LIBRARY_PATH`, `$PLATFORM`, relative search paths).
+- Whether an interface between a time32 and a time64 object passes time types at all
+  (needs debug information; RO-LIB-002 has low confidence for that reason).
 - Static binaries without a recognised runtime (reported as not analysable until the
   heuristics milestone; Go binaries are recognised from their build information).
 - Whether a uClibc-ng 1.0.46 or later library was built with `UCLIBC_USE_TIME64`
@@ -130,6 +157,7 @@ Static analysis never executes anything from the input.
 | [docs/IDEA-REVIEW.md](docs/IDEA-REVIEW.md) | flaws found in the original idea and how the design answers them |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | requirements, components, data model, classification logic, decisions |
 | [docs/RULES.md](docs/RULES.md) | rule catalogue |
+| [docs/rule-reference.md](docs/rule-reference.md) | rule reference generated from the rule metadata |
 | [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) | hostile-input and sandbox design |
 | [docs/PLAN.md](docs/PLAN.md) | milestones, acceptance criteria, validation corpus, risks |
 | [data/](data/) | knowledge base: ABI table, generated glibc/musl symbol maps, version timeline |

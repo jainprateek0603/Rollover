@@ -29,9 +29,9 @@ author knows Rollover's source code.
 |---|---|---|---|---|
 | T1 | Malformed ELF crashes or hangs the parser | B1 | Rust, `#![forbid(unsafe_code)]`; size/count limits checked before allocating; per-file panic isolation (`catch_unwind`); optional `--isolate` worker process per file for corpora known to be hostile (planned, not in v0.1) | cargo-fuzz targets in CI; corpus of truncated/mutated ELF |
 | T2 | Huge counts in headers cause memory exhaustion (aborts are not caught by `catch_unwind`) | B1 | All counts bounded by file size and fixed caps; zero-copy reads where possible | fuzzing with RSS limit |
-| T3 | Symlink escapes (`lib/libc.so.6 -> /etc/shadow`, `..` chains) make Rollover read host files | B1 | Walker never follows links; every lookup resolves inside the root (`openat2(RESOLVE_IN_ROOT)` on Linux >= 5.6, user-space resolver with depth limit elsewhere); absolute targets are re-rooted | property tests on random link graphs; regression fixtures |
+| T3 | Symlink escapes (`lib/libc.so.6 -> /etc/shadow`, `..` chains) make Rollover read host files | B1 | Walker never follows links; every lookup resolves inside the root (`openat2(RESOLVE_IN_ROOT)` on Linux >= 5.6, user-space resolver with depth limit elsewhere); absolute targets are re-rooted; the library search (v0.2) resolves every candidate path, `$ORIGIN` included, in the walk snapshot with the same resolver and opens nothing new except `ld.so.conf` files and musl path files, through SafeRoot | property tests on random link graphs; regression fixtures |
 | T4 | FIFOs, devices, sockets block or misbehave when opened | B1 | Open only after `lstat` says regular file; `O_NOFOLLOW`, `O_NONBLOCK`, re-check with `fstat` | fixtures with special files |
-| T5 | Sparse or enormous files exhaust time or disk | B1 | `--max-file-size`; read headers lazily; never copy input in static mode | tests |
+| T5 | Sparse or enormous files exhaust time or disk | B1 | `--max-file-size`; read headers lazily; never copy input in static mode; loader configuration files capped at 1 MiB each and 256 files (include loops read each file once); glob matching of `include` patterns is linear dynamic programming, patterns over 1 KiB match nothing; load scopes capped at 4,096 objects | tests; `loader_config` fuzz target |
 | T6 | File names with markup or control characters inject into HTML or terminals | B2 | Auto-escaping templates, no raw HTML from input, CSP `default-src 'none'`, no JavaScript; terminal output strips control characters | snapshot tests with hostile names |
 | T7 | Non-UTF-8 names break JSON or hide files | B2 | Paths kept as bytes; JSON carries lossy text plus base64 | tests |
 | T8 | Input forges results (e.g. fake version strings to look fixed) | B1 | Version strings are Medium/Low confidence unless backed by symbols; evidence shown verbatim so humans can judge; dynamic probes can contradict | rule tests |
@@ -40,6 +40,7 @@ author knows Rollover's source code.
 | T11 | Probe processes never terminate | B3 | wall-clock timeout per probe; results "inconclusive" | tests |
 | T12 | Dependency compromise in Rollover itself | build | `Cargo.lock` committed; `cargo deny` (licenses, advisories, sources) and `cargo audit` in CI; minimal dependencies; release artefacts with checksums and build provenance | CI |
 | T13 | Secrets from firmware leak through reports or logs | B2 | Reports contain only paths, symbols, versions and matched constants, never file contents; logs never print contents; no network, no telemetry | review, tests |
+| T14 | The input supplies its own configuration (suppressions that hide findings) | B1 | `rollover.toml` is read only from `--config`, never from the scanned tree; suppressed findings stay in every report with their reason, and the report lists each suppression with its match count | CLI tests |
 
 ## Sandbox specification (v2)
 

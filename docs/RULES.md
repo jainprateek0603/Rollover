@@ -45,6 +45,15 @@ RO-LIB-002 can corrupt data **today** if the shared interface passes `time_t`, `
 `timeval` or `stat`; Rollover cannot see function signatures without debug info, so
 confidence stays Low unless DWARF confirms (v3).
 
+As built in v0.2 (ARCHITECTURE.md 8.10): libraries are found with the loader search of
+the object's C library inside the root and imports bind to the first definition in load
+order. RO-LIB-002 is reported on the importing object, once per library it binds
+non-C-library symbols from, when one side is time32 and the other time64; RO-LIB-003 once
+per direct dependency outside the C library that has a High finding of its own. The
+corpus `libmix` pairs (time32 library + time64 program and the reverse) are the
+acceptance test. [rule-reference.md](rule-reference.md) is generated from the rule
+metadata the tool uses.
+
 ## Language runtimes (RO-RT)
 
 | ID | Trigger | Risk | Conf. | Date | Ver |

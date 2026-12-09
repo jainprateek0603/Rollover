@@ -1,8 +1,10 @@
 # Rollover architecture
 
-Status: v0.1 (milestone M1) implements the static core: sections 5-11 for root file
-system directories and single ELF files, without the linking model of 8.5 (v0.2) and the
-v2/v3 parts. Section 8.9 lists how v0.1 settles details this design leaves open. Facts referenced here are verified in
+Status: v0.2 (milestone M2) implements sections 5-11 for root file system directories and
+single ELF files, including the linking model of 8.5, the HTML report and `rollover.toml`;
+the v2/v3 parts (images, dynamic confirmation, heuristics, SARIF, diff) are not built yet.
+Sections 8.9 and 8.10 list how v0.1 and v0.2 settle details this design leaves open.
+Facts referenced here are verified in
 [RESEARCH.md](RESEARCH.md); the reasons behind major choices are in
 [IDEA-REVIEW.md](IDEA-REVIEW.md) and section 15.
 
@@ -288,10 +290,10 @@ legacy wrappers return `EOVERFLOW`; older libraries pass the kernel's truncated 
   `review` (only Low findings or low confidence), `no-issue-found`, `not-analysable`.
 
 ### 8.9 How v0.1 settles open details
-- **C library instances**: one per (C library, ABI) found among the library files; when
-  several exist the one in a standard directory (`lib/`, `usr/lib/`, `lib32/`, `lib64/`,
-  `system/lib/`) is chosen and the others are listed as evidence. Loader search rules
-  (8.5) arrive in v0.2.
+- **C library instances** (replaced in v0.2, see 8.10): one per (C library, ABI) found
+  among the library files; when several exist the one in a standard directory (`lib/`,
+  `usr/lib/`, `lib32/`, `lib64/`, `system/lib/`) is chosen and the others are listed as
+  evidence.
 - **glibc imports**: only imports with a `GLIBC_*` version count; an object without any
   versioned import has all its imports counted.
 - **Static binaries** are `Unknown(StaticNoImports)` even on `always64` ABIs (PLAN M1:
@@ -306,11 +308,64 @@ legacy wrappers return `EOVERFLOW`; older libraries pass the kernel's truncated 
   confidence; otherwise `review` if a finding has at least Low risk; otherwise
   `not-analysable` if the time ABI is unknown; otherwise `no-issue-found`. Info findings
   do not change the status.
-- **Command line**: v0.1 offers `--format text|json`; `--rootfs`, `--config`, HTML and
-  SARIF arrive with v0.2 and v0.3.
+- **Command line**: v0.1 offers `--format text|json`; v0.2 adds `--config` and HTML;
+  `--rootfs` and SARIF arrive with v0.3.
 - **musl version**: reported as unknown; time64 capability comes from the
   `__clock_gettime64` export. On ABIs where a C library has only 64-bit `time_t`, the
   instance counts as time64-capable.
+
+### 8.10 How v0.2 settles open details
+- **Load scope**: every dynamically linked user-space object is loaded on its own, as
+  `ldd` would load it: the object, then its `DT_NEEDED` entries breadth-first. A shared
+  library is bound in its own scope, not in the scope of each program that loads it
+  (that would multiply the work by the number of programs and still miss `dlopen`).
+  A `DT_NEEDED` name already loaded under that `DT_SONAME` is not searched again
+  (`loaded` in the report); a name with a slash is used as a path inside the root.
+- **Search order** (`crates/rollover-analysis/src/link.rs`):
+  - glibc (and objects whose C library is unknown): if the requesting object has no
+    `DT_RUNPATH`, the `DT_RPATH` of the requesting object and of each object up the
+    loading chain that has no `DT_RUNPATH`; then `DT_RUNPATH` of the requesting object;
+    `/etc/ld.so.conf` with `include` globs (relative includes are relative to the
+    including file); then multiarch directories (`lib/*-linux-*`, `usr/lib/*-linux-*`),
+    `lib64` and `usr/lib64` on 64-bit ABIs, `lib`, `usr/lib`.
+  - uClibc-ng: `DT_RPATH` of the requesting object (without `DT_RUNPATH`), `DT_RUNPATH`,
+    `ld.so.conf`, `lib`, `usr/lib`.
+  - musl: `DT_RUNPATH`, else `DT_RPATH`, of the requesting object and each object up the
+    chain; then `/etc/ld-musl-<arch>.path` (arch from the program's `PT_INTERP`; a library
+    without loader uses the path file when exactly one exists), else `lib`,
+    `usr/local/lib`, `usr/lib`.
+  - Bionic: `DT_RUNPATH`, then `system/lib[64]` and `vendor/lib[64]`.
+  - `$ORIGIN` is the directory of the path the object was loaded from; `$LIB` is `lib64`
+    on 64-bit ABIs and `lib` otherwise (glibc, uClibc-ng, Bionic; musl expands only
+    `$ORIGIN`). Entries with `$PLATFORM`, other tokens or relative paths are skipped
+    (they depend on the run-time environment). `LD_LIBRARY_PATH` and `ld.so.cache` are
+    not read: the cache is a build artefact of `ld.so.conf`.
+  - A candidate must have the root object's ELF class, machine, byte order and ABI and be
+    a dynamically linked user-space object; others are skipped as loaders skip
+    incompatible files.
+  - Every lookup resolves inside the root through the walk snapshot (`TreeIndex`), so the
+    linking model sees exactly the files the inventory saw.
+- **Binding**: the first object in load order (after the object itself) that defines the
+  symbol wins. A versioned import needs a definition of that version; an unversioned one
+  takes an unversioned or default-version definition. Versions an object requires from a
+  file (`DT_VERNEED`) that the resolved file does not define are reported as
+  `missing_versions` (the loader would refuse to start the program).
+- **C library instance of an object**: every C library file is an instance. An object
+  binds to the first instance of its C library family in its load scope; if the search
+  finds none (library missing, single-file input), it falls back to the instance in a
+  standard directory as in v0.1 (`users` counts both). RO-LIB-001 is reported for each
+  instance without time64 entry points that has users or is the fallback of its ABI.
+- **Imports that count for the time ABI**: as in 8.3, plus: an import the linker bound to
+  a library outside the C library (not a C library file and not `libc`, `libpthread`,
+  `librt`, `libdl`, `libanl`, `libutil`, `libm` or a loader by soname) does not count.
+  Unresolved imports still count.
+- **RO-LIB-002**: one finding on the importing object per library it binds non-C-library
+  symbols from, when one side is `Time32` and the other `Time64` (`Mixed` objects are not
+  paired). Evidence: the edge with the bound symbols.
+- **RO-LIB-003**: one finding per direct, resolved dependency outside the C library that
+  has a High finding of its own (graph findings do not propagate further).
+- **Suppressions** apply after all rules; the status is computed from unsuppressed
+  findings only.
 
 ## 9. Knowledge base
 
@@ -329,10 +384,11 @@ overridden with `--kb DIR`. It has its own version; reports record KB version an
   input description and hashes, per root file system (libc, distro, kernel, summary), per
   object (path, hash, ABI, libc binding, time ABI, runtime, status, findings), limitations,
   statistics. Sorted output; `--reproducible` drops timestamps and durations.
-- **HTML**: one self-contained file rendered from the JSON model with askama (auto-escaping,
-  no `|safe` on firmware-derived text), no JavaScript, CSP
+- **HTML**: one self-contained file rendered from the report model with askama
+  (auto-escaping, no `|safe` anywhere, control characters replaced), no JavaScript, CSP
   `default-src 'none'; style-src 'unsafe-inline'`. Sections: headline, system context,
-  findings by risk, components, blind spots.
+  findings by risk, components (with their resolved dependencies), blind spots. A
+  snapshot test with hostile file names guards the escaping (THREAT-MODEL T6).
 - **Text**: summary for terminals and CI logs.
 - **SARIF 2.1** (v2) for code-scanning dashboards; **diff** (v2) for firmware upgrades.
 - **Exit codes**: 0 nothing at or above `--fail-on` (default `high`); 1 findings at or above
@@ -345,6 +401,8 @@ rollover scan <PATH> [--format text|json|html|sarif]... [-o DIR] [--fail-on high
                      [--rootfs DIR]... [--jobs N] [--max-file-size SIZE] [--kb DIR]
                      [--config rollover.toml] [--reproducible]
 rollover explain <RULE-ID>
+rollover rules [--format text|markdown|json]                          (v0.2)
+rollover schema                                                       (v0.2)
 rollover kb (list | show <KEY> | verify)
 rollover diff <OLD.json> <NEW.json>                                   (v2)
 rollover unpack <IMAGE> -o <DIR>                                      (v2, sandboxed)
@@ -352,7 +410,10 @@ rollover confirm <ROOTFS> --probe <epoch|clock|filetime|ntp|bin:PATH> [--at <RFC
 ```
 
 `rollover.toml` holds limits, report options and suppressions
-(`rule`, path glob, mandatory `reason`); suppressed findings stay in the JSON.
+(`rule`, path glob, mandatory `reason`); suppressed findings stay in the JSON with their
+reason and no longer count towards status, summary and exit code. The file is given with
+`--config` and never read from the scanned tree; unknown keys are errors
+([rollover.toml.example](../rollover.toml.example)).
 
 ## 12. Dynamic confirmation (v2)
 
