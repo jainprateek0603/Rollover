@@ -1,0 +1,28 @@
+# Example configuration for `rollover scan --config rollover.toml`.
+# The file belongs to the analyst; Rollover never reads a configuration from the tree it
+# scans. Unknown keys are errors. Command-line options override these values.
+
+[limits]
+max_file_size = "256M"   # largest ELF file read; a number of bytes or K/M/G suffix
+max_entries = 1000000    # walk stops after this many entries (reported as an issue)
+max_depth = 64           # directories deeper than this are not entered
+
+[report]
+formats = ["json", "html"]   # text | json | html; several need -o DIR
+fail_on = "high"             # exit status 1 at or above: high | medium | low | never
+reproducible = true          # omit start time and duration
+
+# Suppressions mark findings instead of removing them: the JSON report keeps them with
+# the reason, and they no longer count towards object status, summary or exit status.
+# `rule` and `reason` are mandatory; `path` is a glob relative to the root (`*` and `?`
+# stay within one path component, `**` crosses directories). Without `path` the rule is
+# suppressed everywhere, including findings about the input as a whole.
+
+[[suppress]]
+rule = "RO-ABI-005"
+path = "usr/lib/legacy/**"
+reason = "Relative timeouts only; reviewed with the vendor."
+
+[[suppress]]
+rule = "RO-BASE-001"
+reason = "Baseline already tracked in the upgrade plan."

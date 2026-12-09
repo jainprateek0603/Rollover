@@ -314,3 +314,14 @@ reason = "known baseline"
         assert!(parse_size("99999999999999G").is_err());
     }
 }
+
+#[cfg(test)]
+mod example {
+    /// The example file in the repository root parses.
+    #[test]
+    fn example_config_parses() {
+        let text = include_str!("../../../rollover.toml.example");
+        let c = super::Config::parse(text).unwrap();
+        assert_eq!(c.suppressions.len(), 2);
+    }
+}
