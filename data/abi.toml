@@ -1,0 +1,249 @@
+# Linux ABIs and the width of time_t per C library.
+# Hand-maintained; every value is backed by docs/RESEARCH.md sections 2-3.
+#
+# time      = "always64"  every C library uses 64-bit time_t on this ABI
+#           = "per-libc"  look at the per-libc keys below
+# glibc     = "dual"      32-bit by default, 64-bit only with -D_TIME_BITS=64 (glibc >= 2.34)
+#           = "single64"  64-bit only
+# musl      = "redirect"  < 1.2.0: 32-bit; >= 1.2.0: 64-bit with __REDIR'd symbol names
+#           = "always64"  64-bit since the port existed, no redirects
+# uclibc_ng = "switch"    whole-library build switch UCLIBC_USE_TIME64 (>= 1.0.46), no renames
+# bionic    = "always32"  32-bit forever on this ABI
+# "none" = no port; "unknown" = not verified, the classifier must report unknown.
+# Match order: first entry whose class, machine and flags match.
+
+[[abi]]
+id = "x86_64"
+class = 64
+machine = 62                # EM_X86_64
+time = "always64"
+
+[[abi]]
+id = "x32"
+class = 32
+machine = 62                # EM_X86_64 with ELFCLASS32
+time = "always64"
+
+[[abi]]
+id = "i386"
+class = 32
+machine = 3                 # EM_386
+time = "per-libc"
+glibc = "dual"
+musl = "redirect"
+uclibc_ng = "switch"
+bionic = "always32"
+
+[[abi]]
+id = "aarch64"
+class = 64
+machine = 183               # EM_AARCH64
+time = "always64"
+
+[[abi]]
+id = "arm"
+class = 32
+machine = 40                # EM_ARM; EABI version and float ABI in e_flags are recorded, not matched
+time = "per-libc"
+glibc = "dual"
+musl = "redirect"
+uclibc_ng = "switch"
+bionic = "always32"
+
+[[abi]]
+id = "mips-n32"
+class = 32
+machine = 8                 # EM_MIPS
+flags_mask = 0x20           # EF_MIPS_ABI2
+flags_value = 0x20
+time = "per-libc"
+glibc = "dual"
+musl = "redirect"
+uclibc_ng = "switch"
+bionic = "none"
+
+[[abi]]
+id = "mips-o32"
+class = 32
+machine = 8                 # EM_MIPS without EF_MIPS_ABI2
+time = "per-libc"
+glibc = "dual"
+musl = "redirect"
+uclibc_ng = "switch"
+bionic = "always32"         # historical 32-bit Android MIPS
+
+[[abi]]
+id = "mips64-n64"
+class = 64
+machine = 8
+time = "always64"
+
+[[abi]]
+id = "ppc32"
+class = 32
+machine = 20                # EM_PPC
+time = "per-libc"
+glibc = "dual"
+musl = "redirect"
+uclibc_ng = "switch"
+bionic = "none"
+
+[[abi]]
+id = "ppc64"
+class = 64
+machine = 21                # EM_PPC64
+time = "always64"
+
+[[abi]]
+id = "riscv32"
+class = 32
+machine = 243               # EM_RISCV
+time = "per-libc"
+glibc = "single64"
+musl = "always64"
+uclibc_ng = "switch"        # default y since 1.0.48
+bionic = "none"
+
+[[abi]]
+id = "riscv64"
+class = 64
+machine = 243
+time = "always64"
+
+[[abi]]
+id = "arc"
+class = 32
+machine = 195               # EM_ARC_COMPACT2 (ARCv2); glibc port is single-time
+time = "per-libc"
+glibc = "single64"
+musl = "none"
+uclibc_ng = "switch"
+bionic = "none"
+
+[[abi]]
+id = "arc-compact"
+class = 32
+machine = 93                # EM_ARC_COMPACT (ARC700); uClibc-ng only
+time = "per-libc"
+glibc = "none"
+musl = "none"
+uclibc_ng = "switch"
+bionic = "none"
+
+[[abi]]
+id = "or1k"
+class = 32
+machine = 92                # EM_OPENRISC
+time = "per-libc"
+glibc = "single64"
+musl = "redirect"
+uclibc_ng = "switch"
+bionic = "none"
+
+[[abi]]
+id = "csky"
+class = 32
+machine = 252               # EM_CSKY
+time = "per-libc"
+glibc = "dual"
+musl = "none"
+uclibc_ng = "switch"
+bionic = "none"
+
+[[abi]]
+id = "m68k"
+class = 32
+machine = 4                 # EM_68K
+time = "per-libc"
+glibc = "dual"
+musl = "redirect"
+uclibc_ng = "switch"
+bionic = "none"
+
+[[abi]]
+id = "microblaze"
+class = 32
+machine = 189               # EM_MICROBLAZE
+time = "per-libc"
+glibc = "dual"
+musl = "redirect"
+uclibc_ng = "switch"
+bionic = "none"
+
+[[abi]]
+id = "sh"
+class = 32
+machine = 42                # EM_SH
+time = "per-libc"
+glibc = "dual"
+musl = "redirect"
+uclibc_ng = "switch"
+bionic = "none"
+
+[[abi]]
+id = "sparc32"
+class = 32
+machine = [2, 18]           # EM_SPARC, EM_SPARC32PLUS
+time = "per-libc"
+glibc = "dual"
+musl = "none"
+uclibc_ng = "switch"
+bionic = "none"
+
+[[abi]]
+id = "sparc64"
+class = 64
+machine = 43                # EM_SPARCV9
+time = "always64"
+
+[[abi]]
+id = "hppa"
+class = 32
+machine = 15                # EM_PARISC
+time = "per-libc"
+glibc = "dual"
+musl = "none"
+uclibc_ng = "unknown"
+bionic = "none"
+
+[[abi]]
+id = "s390"
+class = 32
+machine = 22                # EM_S390, 31-bit
+time = "per-libc"
+glibc = "dual"
+musl = "none"
+uclibc_ng = "unknown"
+bionic = "none"
+
+[[abi]]
+id = "s390x"
+class = 64
+machine = 22
+time = "always64"
+
+[[abi]]
+id = "nios2"
+class = 32
+machine = 113               # EM_ALTERA_NIOS2; glibc support removed in 2.41
+time = "per-libc"
+glibc = "dual"
+musl = "none"
+uclibc_ng = "unknown"       # not in the UCLIBC_USE_TIME64 arch list; port status unverified
+bionic = "none"
+
+[[abi]]
+id = "xtensa"
+class = 32
+machine = 94                # EM_XTENSA
+time = "per-libc"
+glibc = "none"
+musl = "none"
+uclibc_ng = "switch"
+bionic = "none"
+
+[[abi]]
+id = "loongarch64"
+class = 64
+machine = 258               # EM_LOONGARCH
+time = "always64"

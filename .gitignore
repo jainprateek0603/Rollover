@@ -1,0 +1,9 @@
+/target/
+**/*.rs.bk
+/corpus/out/
+/corpus/toolchains/
+/fuzz/artifacts/
+/fuzz/corpus/
+*.swp
+.DS_Store
+__pycache__/
