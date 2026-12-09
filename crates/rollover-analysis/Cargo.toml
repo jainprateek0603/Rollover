@@ -1,0 +1,18 @@
+[package]
+name = "rollover-analysis"
+description = "System model and rule engine for Rollover"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rollover-model.workspace = true
+rollover-fs.workspace = true
+rollover-elf.workspace = true
+rollover-kb.workspace = true

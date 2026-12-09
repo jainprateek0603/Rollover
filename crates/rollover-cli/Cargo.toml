@@ -1,0 +1,25 @@
+[package]
+name = "rollover-cli"
+description = "Command-line interface for Rollover"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rollover-model.workspace = true
+rollover-fs.workspace = true
+rollover-elf.workspace = true
+rollover-kb.workspace = true
+rollover-analysis.workspace = true
+rollover-report.workspace = true
+clap.workspace = true
+
+[[bin]]
+name = "rollover"
+path = "src/main.rs"
