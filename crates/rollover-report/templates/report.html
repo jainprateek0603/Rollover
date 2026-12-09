@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Rollover report: {{ p.input }}</title>
+<style>
+:root { --fg: #1b1f24; --muted: #57606a; --bg: #ffffff; --line: #d0d7de; --high: #b42318; --medium: #b54708; --low: #175cd3; --info: #57606a; --code: #f6f8fa; }
+@media (prefers-color-scheme: dark) { :root { --fg: #e6edf3; --muted: #9da7b3; --bg: #0d1117; --line: #30363d; --high: #ff7b72; --medium: #e3b341; --low: #79c0ff; --info: #9da7b3; --code: #161b22; } }
+body { font: 15px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); margin: 0 auto; max-width: 72rem; padding: 1rem; }
+h1 { font-size: 1.5rem; margin: 0.5rem 0; overflow-wrap: anywhere; }
+h2 { font-size: 1.2rem; border-bottom: 1px solid var(--line); padding-bottom: 0.2rem; margin-top: 2rem; }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+th, td { text-align: left; padding: 0.25rem 0.5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+td.path, code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+code { background: var(--code); padding: 0 0.2rem; }
+.muted { color: var(--muted); }
+.risk { font-weight: 600; text-transform: uppercase; font-size: 0.8rem; }
+.risk-high { color: var(--high); } .risk-medium { color: var(--medium); } .risk-low { color: var(--low); } .risk-info { color: var(--info); }
+.finding { border: 1px solid var(--line); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; }
+.suppressed { opacity: 0.6; }
+.counts span { display: inline-block; margin-right: 1.25rem; }
+ul.evidence { margin: 0.25rem 0; padding-left: 1.25rem; font-size: 0.9rem; }
+.table-wrap { overflow-x: auto; }
+</style>
+</head>
+<body>
+<header>
+<h1>Rollover report: <code>{{ p.input }}</code></h1>
+<p class="muted">Rollover {{ p.tool_version }}, knowledge base {{ p.kb_version }} ({{ p.kb_sha }}){% if let Some(d) = p.duration %}, scan took {{ d }}{% endif %}.</p>
+</header>
+
+<section>
+<h2>Headline</h2>
+<p><strong>{{ p.headline }}</strong></p>
+<p class="counts">{% for c in p.status_counts %}<span>{{ c.0 }}: {{ c.1 }}</span>{% endfor %}</p>
+<p class="counts">Time ABI: {% for c in p.abi_counts %}<span>{{ c.0 }}: {{ c.1 }}</span>{% endfor %}</p>
+{% if p.suppressed > 0 %}<p class="muted">{{ p.suppressed }} findings suppressed by the configuration (listed below, greyed out).</p>{% endif %}
+</section>
+
+<section>
+<h2>System context</h2>
+<div class="table-wrap"><table>
+<tr><th>C library</th><th>Version</th><th>ABI</th><th>time64</th><th>Objects bound</th><th>File</th></tr>
+{% for l in p.libc %}<tr><td>{{ l.family }}</td><td>{{ l.version }}</td><td>{{ l.abi }}</td><td>{{ l.time64 }}</td><td>{{ l.users }}</td><td class="path">{{ l.path }}</td></tr>
+{% else %}<tr><td colspan="6" class="muted">No C library found in the input.</td></tr>
+{% endfor %}</table></div>
+{% if let Some(d) = p.distro %}<p>Distribution: {{ d }}</p>{% endif %}
+{% for k in p.kernels %}<p>Kernel: {{ k }}</p>{% endfor %}
+{% for f in p.system_findings %}{% include "finding.html" %}{% endfor %}
+</section>
+
+<section>
+<h2>Findings by risk</h2>
+{% for g in p.groups %}
+<h3 class="risk risk-{{ g.risk }}">{{ g.risk }} ({{ g.items.len() }})</h3>
+{% for item in g.items %}<p class="path"><code>{{ item.0 }}</code></p>{% let f = item.1 %}{% include "finding.html" %}
+{% endfor %}
+{% else %}<p class="muted">No findings on individual objects.</p>
+{% endfor %}
+</section>
+
+<section>
+<h2>Components</h2>
+<div class="table-wrap"><table>
+<tr><th>Object</th><th>ABI</th><th>C library</th><th>Time ABI</th><th>Status</th><th>Dependencies</th></tr>
+{% for o in p.objects %}<tr><td class="path">{{ o.path }}</td><td>{{ o.abi }}</td><td>{{ o.libc }}</td><td>{{ o.time_abi }}</td><td>{{ o.status }}</td><td class="path">{{ o.deps }}</td></tr>
+{% endfor %}</table></div>
+{% if !p.issues.is_empty() %}
+<h3>Files not analysed</h3>
+<div class="table-wrap"><table>
+<tr><th>File</th><th>Kind</th><th>Detail</th></tr>
+{% for i in p.issues %}<tr><td class="path">{{ i.0 }}</td><td>{{ i.1 }}</td><td>{{ i.2 }}</td></tr>
+{% endfor %}</table></div>
+{% endif %}
+</section>
+
+<section>
+<h2>Blind spots</h2>
+<ul>
+{% for b in p.blind_spots %}<li>{{ b }}</li>
+{% endfor %}</ul>
+</section>
+</body>
+</html>

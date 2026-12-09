@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Rollover report: /firmware/&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;��</title>
+<style>
+:root { --fg: #1b1f24; --muted: #57606a; --bg: #ffffff; --line: #d0d7de; --high: #b42318; --medium: #b54708; --low: #175cd3; --info: #57606a; --code: #f6f8fa; }
+@media (prefers-color-scheme: dark) { :root { --fg: #e6edf3; --muted: #9da7b3; --bg: #0d1117; --line: #30363d; --high: #ff7b72; --medium: #e3b341; --low: #79c0ff; --info: #9da7b3; --code: #161b22; } }
+body { font: 15px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); margin: 0 auto; max-width: 72rem; padding: 1rem; }
+h1 { font-size: 1.5rem; margin: 0.5rem 0; overflow-wrap: anywhere; }
+h2 { font-size: 1.2rem; border-bottom: 1px solid var(--line); padding-bottom: 0.2rem; margin-top: 2rem; }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+th, td { text-align: left; padding: 0.25rem 0.5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+td.path, code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+code { background: var(--code); padding: 0 0.2rem; }
+.muted { color: var(--muted); }
+.risk { font-weight: 600; text-transform: uppercase; font-size: 0.8rem; }
+.risk-high { color: var(--high); } .risk-medium { color: var(--medium); } .risk-low { color: var(--low); } .risk-info { color: var(--info); }
+.finding { border: 1px solid var(--line); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; }
+.suppressed { opacity: 0.6; }
+.counts span { display: inline-block; margin-right: 1.25rem; }
+ul.evidence { margin: 0.25rem 0; padding-left: 1.25rem; font-size: 0.9rem; }
+.table-wrap { overflow-x: auto; }
+</style>
+</head>
+<body>
+<header>
+<h1>Rollover report: <code>/firmware/&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;��</code></h1>
+<p class="muted">Rollover 0.0.0-test, knowledge base kb-test (abababababab).</p>
+</header>
+
+<section>
+<h2>Headline</h2>
+<p><strong>1 of 1 ELF objects at risk, 0 to review; highest risk: high</strong></p>
+<p class="counts"><span>at-risk: 1</span><span>review: 0</span><span>no-issue-found: 0</span><span>not-analysable: 0</span></p>
+<p class="counts">Time ABI: <span>time32: 1</span></p>
+<p class="muted">1 findings suppressed by the configuration (listed below, greyed out).</p>
+</section>
+
+<section>
+<h2>System context</h2>
+<div class="table-wrap"><table>
+<tr><th>C library</th><th>Version</th><th>ABI</th><th>time64</th><th>Objects bound</th><th>File</th></tr>
+<tr><td>glibc</td><td>&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;</td><td>arm</td><td>yes</td><td>1</td><td class="path">lib/&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;��</td></tr>
+</table></div>
+<p>Distribution: &#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62; &#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;</p>
+<p>Kernel: &#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62; (32-bit, from lib/modules/&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;��)</p>
+<div class="finding">
+<span class="risk risk-info">info</span> <strong>RO-BASE-001</strong> title &#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62; <span class="muted">(confidence medium; rollover unix2038)</span>
+
+<ul class="evidence"><li>etc/&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;��: &#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;</li></ul>
+<div><em>Failure mode:</em> fails &#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;</div>
+<div><em>Remediation:</em> rebuild</div>
+</div>
+</section>
+
+<section>
+<h2>Findings by risk</h2>
+
+<h3 class="risk risk-high">high (1)</h3>
+<p class="path"><code>bin/&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;��</code></p><div class="finding">
+<span class="risk risk-high">high</span> <strong>RO-ABI-001</strong> title &#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62; <span class="muted">(confidence medium; rollover unix2038)</span>
+
+<ul class="evidence"><li>imports &#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;@&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62; (wallclock-read)</li><li>string &#34;&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;&#34; at offset 0x10</li><li>&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;</li></ul>
+<div><em>Failure mode:</em> fails &#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;</div>
+<div><em>Remediation:</em> rebuild</div>
+</div>
+
+
+<h3 class="risk risk-medium">medium (1)</h3>
+<p class="path"><code>bin/&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;��</code></p><div class="finding">
+<span class="risk risk-medium">medium</span> <strong>RO-LIB-002</strong> title &#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62; <span class="muted">(confidence medium; rollover unix2038)</span>
+
+<ul class="evidence"><li>bin/&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;�� binds 1 symbols from lib/&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;��: &#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;</li></ul>
+<div><em>Failure mode:</em> fails &#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;</div>
+<div><em>Remediation:</em> rebuild</div>
+</div>
+
+
+<h3 class="risk risk-low">low (1)</h3>
+<p class="path"><code>bin/&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;��</code></p><div class="finding suppressed">
+<span class="risk risk-low">low</span> <strong>RO-ABI-005</strong> title &#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62; <span class="muted">(confidence medium; rollover unix2038)</span>
+<br><span class="muted">Suppressed: reason &#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;</span>
+
+<div><em>Failure mode:</em> fails &#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;</div>
+<div><em>Remediation:</em> rebuild</div>
+</div>
+
+
+</section>
+
+<section>
+<h2>Components</h2>
+<div class="table-wrap"><table>
+<tr><th>Object</th><th>ABI</th><th>C library</th><th>Time ABI</th><th>Status</th><th>Dependencies</th></tr>
+<tr><td class="path">bin/&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;��</td><td>arm</td><td>glibc</td><td>time32</td><td>at-risk</td><td class="path">&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62; -&#62; lib/&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;��; libmissing.so -&#62; not found</td></tr>
+</table></div>
+
+<h3>Files not analysed</h3>
+<div class="table-wrap"><table>
+<tr><th>File</th><th>Kind</th><th>Detail</th></tr>
+<tr><td class="path">bad/&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;��</td><td>parse-error</td><td>&#60;script&#62;alert(1)&#60;/script&#62;&#34;&#39;&#38;amp;?[31m&#60;/style&#62;&#60;img src=x onerror=alert(2)&#62;</td></tr>
+</table></div>
+
+</section>
+
+<section>
+<h2>Blind spots</h2>
+<ul>
+<li>Libraries loaded with dlopen() and objects injected with LD_PRELOAD are not part of the linking model.</li>
+<li>Time kept in custom 32-bit fields (file formats, databases, protocols) is invisible to symbol analysis.</li>
+<li>Far-future arithmetic (certificates, schedules, timeouts computed past 2038) is not checked.</li>
+<li>Imports that are never called (dead code) still count.</li>
+<li>Statically linked programs without a recognised runtime are not analysed (RO-ABI-011).</li>
+</ul>
+</section>
+</body>
+</html>

@@ -1,0 +1,7 @@
+<div class="finding{% if f.suppressed.is_some() %} suppressed{% endif %}">
+<span class="risk risk-{{ f.risk }}">{{ f.risk }}</span> <strong>{{ f.rule }}</strong> {{ f.title }} <span class="muted">(confidence {{ f.confidence }}; rollover {{ f.rollover }})</span>
+{% if let Some(s) = f.suppressed %}<br><span class="muted">Suppressed: {{ s }}</span>{% endif %}
+{% if !f.evidence.is_empty() %}<ul class="evidence">{% for e in f.evidence %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+{% if let Some(m) = f.failure_mode %}<div><em>Failure mode:</em> {{ m }}</div>{% endif %}
+{% if let Some(r) = f.remediation %}<div><em>Remediation:</em> {{ r }}</div>{% endif %}
+</div>
