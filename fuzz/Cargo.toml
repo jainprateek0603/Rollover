@@ -10,6 +10,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+rollover-analysis = { path = "../crates/rollover-analysis" }
 rollover-elf = { path = "../crates/rollover-elf" }
 rollover-fs = { path = "../crates/rollover-fs" }
 
@@ -34,6 +35,13 @@ bench = false
 [[bin]]
 name = "saferoot_resolver"
 path = "fuzz_targets/saferoot_resolver.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "loader_config"
+path = "fuzz_targets/loader_config.rs"
 test = false
 doc = false
 bench = false
