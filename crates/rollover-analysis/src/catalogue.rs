@@ -354,9 +354,13 @@ pub const RULES: &[RuleInfo] = &[
             "The embedded configuration of a kernel in the image says `# CONFIG_COMPAT_32BIT_TIME is not set` while the analysed root has time32 or mixed objects.",
             "v0.3",
         ),
-        Some("The legacy 32-bit time system calls are not built in: time32 objects get ENOSYS from them today."),
+        Some(
+            "The legacy 32-bit time system calls are not built in: time32 objects get ENOSYS from them today.",
+        ),
         Some("Rebuild the time32 objects for time64, or enable CONFIG_COMPAT_32BIT_TIME."),
-        Some("Needs CONFIG_IKCONFIG in the kernel; without an embedded configuration the rule cannot fire. Kernels before 5.1 have no such option and always serve the 32-bit calls."),
+        Some(
+            "Needs CONFIG_IKCONFIG in the kernel; without an embedded configuration the rule cannot fire. Kernels before 5.1 have no such option and always serve the 32-bit calls.",
+        ),
     ),
     with(
         rule(
@@ -369,8 +373,12 @@ pub const RULES: &[RuleInfo] = &[
             "v0.3",
         ),
         Some("128-byte inodes have no extra timestamp bits: file times cannot go past 2038-01-19."),
-        Some("Recreate the file system with 256-byte inodes (mke2fs -I 256), or run tune2fs -I 256 offline after a backup."),
-        Some("Only file systems at chunk offsets the extractor reports, or at the start of the image, are parsed; file-system images stored as files inside a root are not."),
+        Some(
+            "Recreate the file system with 256-byte inodes (mke2fs -I 256), or run tune2fs -I 256 offline after a backup.",
+        ),
+        Some(
+            "Only file systems at chunk offsets the extractor reports, or at the start of the image, are parsed; file-system images stored as files inside a root are not.",
+        ),
     ),
     with(
         rule(
@@ -383,8 +391,12 @@ pub const RULES: &[RuleInfo] = &[
             "v0.3",
         ),
         Some("Inode timestamps are 32-bit seconds: file times cannot go past 2038-01-19."),
-        Some("xfs_admin -O bigtime=1 on the unmounted file system (xfsprogs >= 5.11); version 4 file systems must be recreated."),
-        Some("unblob has no XFS handler: Rollover probes the start of the image and of every unidentified stretch."),
+        Some(
+            "xfs_admin -O bigtime=1 on the unmounted file system (xfsprogs >= 5.11); version 4 file systems must be recreated.",
+        ),
+        Some(
+            "unblob has no XFS handler: Rollover probes the start of the image and of every unidentified stretch.",
+        ),
     ),
     with(
         rule(
@@ -410,9 +422,13 @@ pub const RULES: &[RuleInfo] = &[
             "mke2fs (or mkfs.ext2/3/4) from e2fsprogs < 1.46.4 in the root, version read from its strings.",
             "v0.3",
         ),
-        Some("File systems the device creates at run time (small data partitions, SD cards) get 128-byte inodes and stop at 2038."),
+        Some(
+            "File systems the device creates at run time (small data partitions, SD cards) get 128-byte inodes and stop at 2038.",
+        ),
         Some("e2fsprogs >= 1.46.4, or pass -I 256 wherever the device runs mke2fs."),
-        Some("The version is the 1.x.y string closest to mke2fs's version format; a modified build can carry a misleading string (Medium confidence)."),
+        Some(
+            "The version is the 1.x.y string closest to mke2fs's version format; a modified build can carry a misleading string (Medium confidence).",
+        ),
     ),
     with(
         rule(
@@ -424,9 +440,13 @@ pub const RULES: &[RuleInfo] = &[
             "Every TZif file under usr/share/zoneinfo of the root is version 1.",
             "v0.3",
         ),
-        Some("Version 1 files carry only 32-bit transition times and no POSIX TZ footer: there are no rules after 2037, and what a reader does then depends on the reader."),
+        Some(
+            "Version 1 files carry only 32-bit transition times and no POSIX TZ footer: there are no rules after 2037, and what a reader does then depends on the reader.",
+        ),
         Some("Regenerate the zoneinfo files with a current zic (version 2 or later data)."),
-        Some("Only usr/share/zoneinfo is searched (up to 5,000 TZif files); systems that use a TZ string (OpenWrt) have no zoneinfo to check."),
+        Some(
+            "Only usr/share/zoneinfo is searched (up to 5,000 TZif files); systems that use a TZ string (OpenWrt) have no zoneinfo to check.",
+        ),
     ),
     rule(
         "RO-UTMP-001",
@@ -447,9 +467,13 @@ pub const RULES: &[RuleInfo] = &[
             "BusyBox < 1.37.0 (version from its banner) whose applet table lists ntpd.",
             "v0.3",
         ),
-        Some("ntpd assumes NTP era 0 (1900-2036): server times after 2036-02-07 are read as dates in the past, and the clock is set to them."),
+        Some(
+            "ntpd assumes NTP era 0 (1900-2036): server times after 2036-02-07 are read as dates in the past, and the clock is set to them.",
+        ),
         Some("BusyBox >= 1.37.0, or backport commit 85acf71d."),
-        Some("Distributions may have backported the fix without changing the version; check the build's patches."),
+        Some(
+            "Distributions may have backported the fix without changing the version; check the build's patches.",
+        ),
     ),
     rule(
         "RO-NTP-002",
