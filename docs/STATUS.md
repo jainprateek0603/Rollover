@@ -50,9 +50,12 @@ Last updated: 2026-12-09, end of milestone **M3 - Firmware images (v0.3)** (bran
 | Extraction-bomb samples stay inside limits | **met.** Limits 64 MiB output, 5,000 entries, 32 MiB per file, 300 s. gzip of 2 GiB zeros: `partial` (7z killed by SIGXFSZ, reported), 33.6 MB written, largest file 32 MiB, 3.4 s. SquashFS with a 1 GiB sparse file: `partial`, 7 KB written. SquashFS with 20,200 entries: `limit` after 5,474 entries, 1.8 s. 20 nested gzip layers: `complete`, depth limit 10, 24 entries. Plus Rust tests: malicious symlinks (absolute, escaping, loops) never leave the extraction directory; wall-clock limit kills every process in the sandbox. |
 
 To finish the first criterion: in an environment that can reach downloads.openwrt.org,
-fetch e.g. `armsr/armv7` (or `armvirt/32`) generic squashfs images of 21.02.7 and
-22.03.5, check them against the release `sha256sums`, and run
-`python3 corpus/evaluate-firmware.py --old OLD.bin --new NEW.bin`. Never commit them.
+run `python3 corpus/openwrt.py --require`. It takes the `armvirt/32` root file system
+images of 21.02.7 and 22.03.5 named in each release's `sha256sums`, checks their SHA-256
+and runs `corpus/evaluate-firmware.py` on them (images stay in the git-ignored
+`corpus/out/openwrt/`). Here it prints "skipped" (proxy 403). Neither the file-name
+selection nor the result on real images has been verified, because the host was never
+reachable from this session.
 
 M1/M2 criteria re-checked on the CI corpus subset (7 toolchains, 791 objects): all 9
 evaluation criteria ok, precision/recall 1.0. Perf: synthetic tree in 1.7 s with 4 jobs.
@@ -130,4 +133,4 @@ full-system emulation), then the execution sandbox built on `rollover-sandbox` (
 seccomp deny-list and the settings of THREAT-MODEL "Sandbox specification (v2)"), the
 qemu runner, probes (epoch, clock, filetime, ntp, bin), fake NTP server, strace parsing,
 evidence merge and RO-DYN-001..005. If network access allows, close open issue 1 first
-by running `corpus/evaluate-firmware.py` on real OpenWrt 21.02/22.03 images.
+by running `python3 corpus/openwrt.py --require`.

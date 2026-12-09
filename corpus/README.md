@@ -17,6 +17,7 @@ built here is committed; `corpus/out/` and `corpus/toolchains/` are ignored by g
 | `evaluate.py` | stages a root file system per toolchain (C library + probes), runs `rollover scan` and checks the M1 and M2 acceptance criteria (time ABI, libmix pairs, reproducible JSON, HTML); writes `out/evaluation.json` |
 | `firmware/` | sources of the stand-ins for BusyBox, gpsd and mke2fs in the synthetic images: they reproduce the version strings Rollover reads and nothing else |
 | `firmware.py` | builds two synthetic OpenWrt-like images (uImage with LZMA payload, SquashFS root, ext4 data partition) from the musl 1.1.24 and 1.2.5 armv7 toolchains into `out/firmware/` |
+| `openwrt.py` | downloads real OpenWrt 21.02.7 and 22.03.5 `armvirt/32` root file system images (names and SHA-256 from the release `sha256sums`) into `out/openwrt/` and runs `evaluate-firmware.py` on them; prints "skipped" when downloads.openwrt.org is unreachable (`--require` fails instead) |
 | `evaluate-firmware.py` | M3 acceptance: the upgrade pair (synthetic, or real images with `--old`/`--new`) and four extraction bombs built at run time; writes `out/firmware/evaluation.json` |
 
 Python 3.12 or later, standard library only.
