@@ -63,7 +63,7 @@ Measured with `python3 corpus/evaluate.py` on all 18 toolchains (1,900 objects; 
 | static probes without a runtime are `not-analysable` | **met**: 0 failures |
 | uClibc-ng < 1.0.46 flagged via RO-LIB-001/RO-ABI-009; newer ones `unknown` | **met**: uClibc-ng 1.0.43 gets RO-LIB-001 and RO-ABI-009 on every dynamic time probe; all dynamic 1.0.50 probes (arm, mips) are `unknown` |
 | 10,000-file synthetic tree in under 10 s on 4 cores | **met**: `synth-tree` example (10,000 files, 2,000 distinct ELF objects, 581 MiB) scanned with `--jobs 4` in 2.9-3.3 s with a warm page cache, 3.2 s after dropping caches; 9.3 s with `--jobs 1`; peak RSS 21 MiB |
-| each fuzzer runs 1 h without a crash | **pending**: the three 1-hour runs started 15:21 UTC on this machine; result recorded when they end |
+| each fuzzer runs 1 h without a crash | **met**: 3,601 s each, no crash, no artifact, RSS limit 2 GiB (peak 500/552/656 MiB): `elf_facts` 6.93 M runs, `dynamic_segment` 22.1 M runs, `saferoot_resolver` 81.8 M runs. They ran on the code before the string-scanner prefilter (4c22992); `elf_facts` then ran another 600 s on 4c22992 (1.43 M runs, no crash) |
 | CI green | see pull request #2 |
 
 Other numbers: unknown rate over the corpus 58.7 % (static and static-pie probes, and
