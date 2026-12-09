@@ -8,9 +8,24 @@ max_entries = 1000000    # walk stops after this many entries (reported as an is
 max_depth = 64           # directories deeper than this are not entered
 
 [report]
-formats = ["json", "html"]   # text | json | html; several need -o DIR
+formats = ["json", "html"]   # text | json | html | sarif; several need -o DIR
 fail_on = "high"             # exit status 1 at or above: high | medium | low | never
 reproducible = true          # omit start time and duration
+
+# Firmware images are unpacked with unblob inside a bubblewrap sandbox (no network,
+# read-only host, uid 65534); Rollover refuses to unpack when the sandbox cannot be
+# created. The extraction stops when a limit is reached and the report says so.
+[unpack]
+unblob = "unblob"          # executable; a bare name is searched in PATH
+bwrap = "bwrap"
+prlimit = "prlimit"
+extra_read_only = []       # host directories with extractors outside /usr
+wall_time = 600            # seconds for the whole extraction
+max_output = "4G"          # total size of the extracted files
+max_entries = 200000       # files, directories and links extracted
+max_file_size = "1G"       # largest single file an extractor may write
+depth = 10                 # unblob recursion depth
+processes = 1              # unblob worker processes
 
 # Suppressions mark findings instead of removing them: the JSON report keeps them with
 # the reason, and they no longer count towards object status, summary or exit status.

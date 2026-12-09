@@ -14,6 +14,14 @@
 //! fail_on = "medium"       # high | medium | low | never
 //! reproducible = true
 //!
+//! [unpack]                 # firmware images (sandboxed unblob)
+//! unblob = "/opt/unblob/bin/unblob"
+//! wall_time = 600          # seconds
+//! max_output = "4G"
+//! max_entries = 200000
+//! max_file_size = "1G"
+//! depth = 10
+//!
 //! [[suppress]]
 //! rule = "RO-ABI-005"
 //! path = "usr/lib/legacy/**"   # optional; without it the rule is suppressed everywhere
@@ -42,6 +50,7 @@ pub enum OutputFormat {
     Text,
     Json,
     Html,
+    Sarif,
 }
 
 /// A size: a number of bytes or a string with a K, M or G suffix.
@@ -68,6 +77,47 @@ pub struct ReportOptions {
     pub reproducible: Option<bool>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawUnpack {
+    unblob: Option<String>,
+    bwrap: Option<String>,
+    prlimit: Option<String>,
+    #[serde(default)]
+    extra_read_only: Vec<String>,
+    wall_time: Option<u64>,
+    max_output: Option<Size>,
+    max_entries: Option<u64>,
+    max_file_size: Option<Size>,
+    depth: Option<u32>,
+    processes: Option<u32>,
+}
+
+/// Firmware unpacking options (`[unpack]`); `None` keeps the default.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UnpackOptions {
+    /// unblob executable (default: `unblob` from `PATH`).
+    pub unblob: Option<String>,
+    /// bubblewrap executable (default: `bwrap` from `PATH`).
+    pub bwrap: Option<String>,
+    /// prlimit executable (default: `prlimit` from `PATH`).
+    pub prlimit: Option<String>,
+    /// Host directories bound read-only into the sandbox (extractors outside `/usr`).
+    pub extra_read_only: Vec<String>,
+    /// Wall-clock limit of the extraction in seconds.
+    pub wall_time: Option<u64>,
+    /// Total size of the extraction output.
+    pub max_output: Option<u64>,
+    /// Entries in the extraction output.
+    pub max_entries: Option<u64>,
+    /// Largest file the extractors may write.
+    pub max_file_size: Option<u64>,
+    /// unblob recursion depth.
+    pub depth: Option<u32>,
+    /// unblob worker processes.
+    pub processes: Option<u32>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Suppression {
@@ -88,6 +138,8 @@ struct RawConfig {
     report: ReportOptions,
     #[serde(default)]
     suppress: Vec<Suppression>,
+    #[serde(default)]
+    unpack: RawUnpack,
 }
 
 /// Limits from the configuration; `None` keeps the default or command-line value.
@@ -104,6 +156,16 @@ pub struct Config {
     pub limits: Limits,
     pub report: ReportOptions,
     pub suppressions: Vec<Suppression>,
+    pub unpack: UnpackOptions,
+}
+
+fn size(what: &str, s: Option<Size>) -> Result<Option<u64>, String> {
+    match s {
+        None => Ok(None),
+        Some(Size::Bytes(0)) => Err(format!("{what} must be positive")),
+        Some(Size::Bytes(n)) => Ok(Some(n)),
+        Some(Size::Text(t)) => parse_size(&t).map(Some).map_err(|e| format!("{what}: {e}")),
+    }
 }
 
 /// Parses a size such as `65536`, `64K`, `256M` or `1G`.
@@ -158,6 +220,29 @@ impl Config {
                 }
             }
         }
+        let u = raw.unpack;
+        for (what, v) in [
+            ("unpack.wall_time", u.wall_time),
+            ("unpack.max_entries", u.max_entries),
+            ("unpack.depth", u.depth.map(u64::from)),
+            ("unpack.processes", u.processes.map(u64::from)),
+        ] {
+            if v == Some(0) {
+                return Err(format!("{what} must be positive"));
+            }
+        }
+        let unpack = UnpackOptions {
+            unblob: u.unblob,
+            bwrap: u.bwrap,
+            prlimit: u.prlimit,
+            extra_read_only: u.extra_read_only,
+            wall_time: u.wall_time,
+            max_output: size("unpack.max_output", u.max_output)?,
+            max_entries: u.max_entries,
+            max_file_size: size("unpack.max_file_size", u.max_file_size)?,
+            depth: u.depth,
+            processes: u.processes,
+        };
         Ok(Config {
             limits: Limits {
                 max_file_size,
@@ -166,6 +251,7 @@ impl Config {
             },
             report: raw.report,
             suppressions: raw.suppress,
+            unpack,
         })
     }
 }

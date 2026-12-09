@@ -362,6 +362,9 @@ pub fn unpack(
         });
     }
 
+    if extract_dir.is_dir() {
+        make_readable(&extract_dir);
+    }
     let roots = if extract_dir.is_dir() {
         discover_roots(&extract_dir)
     } else {
@@ -407,6 +410,47 @@ pub fn unpack(
         extract_dir,
         image: image_info,
     })
+}
+
+/// Gives the owner read and search permission on every directory and read permission on
+/// every regular file below `dir` (extractors keep the modes stored in the image, which
+/// can lock the analysis out). Symbolic links are not followed.
+pub fn make_readable(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        if let Ok(m) = std::fs::symlink_metadata(&d) {
+            let mode = m.permissions().mode();
+            if mode & 0o700 != 0o700 {
+                let _ = std::fs::set_permissions(&d, std::fs::Permissions::from_mode(mode | 0o700));
+            }
+        }
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() {
+                stack.push(e.path());
+            } else if ft.is_file() {
+                if let Ok(m) = e.metadata() {
+                    let mode = m.permissions().mode();
+                    if mode & 0o400 == 0 {
+                        let _ = std::fs::set_permissions(
+                            e.path(),
+                            std::fs::Permissions::from_mode(mode | 0o400),
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Removes a work directory tree, first making its directories writable by the owner.
+pub fn remove_tree(dir: &Path) {
+    make_readable(dir);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Regular files below `dir` (no symlinks followed), skipping the given subtrees.

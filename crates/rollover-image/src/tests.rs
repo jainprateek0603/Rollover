@@ -243,7 +243,11 @@ fn versions_compare_numerically() {
 }
 
 #[test]
-fn c_strings_are_anchored() {
-    let got: Vec<(usize, &[u8])> = c_strings(b"abc\0\x01xyz\0de\0fghij", 2).collect();
-    assert_eq!(got, vec![(0, &b"abc"[..]), (9, &b"de"[..])]);
+fn c_strings_are_maximal_runs() {
+    // Literal pools put code bytes right before strings; "fghij" is not terminated.
+    let got: Vec<(usize, &[u8])> = c_strings(b"abc\0\xe1xyz\0de\0fghij", 2).collect();
+    assert_eq!(
+        got,
+        vec![(0, &b"abc"[..]), (5, &b"xyz"[..]), (9, &b"de"[..])]
+    );
 }

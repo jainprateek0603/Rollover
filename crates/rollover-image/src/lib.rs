@@ -53,8 +53,8 @@ fn u32be(d: &[u8], o: usize) -> Option<u32> {
 }
 
 /// NUL-terminated strings of printable ASCII (at least `min` bytes) with their offsets.
-/// A string counts only when it is preceded by a NUL byte or the start of the data, so
-/// tails of longer strings are not returned twice.
+/// Each is a maximal printable run (the byte before it, if any, is not printable), so
+/// the tail of a longer string is never returned on its own.
 pub fn c_strings(data: &[u8], min: usize) -> impl Iterator<Item = (usize, &[u8])> + '_ {
     let mut i = 0;
     std::iter::from_fn(move || {
@@ -65,9 +65,8 @@ pub fn c_strings(data: &[u8], min: usize) -> impl Iterator<Item = (usize, &[u8])
             }
             let end = i;
             let terminated = i < data.len() && data[i] == 0;
-            let anchored = start == 0 || data[start - 1] == 0;
             i += 1;
-            if terminated && anchored && end - start >= min {
+            if terminated && end - start >= min {
                 return Some((start, &data[start..end]));
             }
         }

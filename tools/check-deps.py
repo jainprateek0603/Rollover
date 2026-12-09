@@ -20,7 +20,8 @@ ALLOWED = {
     "rollover-unpack": {"rollover-model", "rollover-image", "rollover-sandbox"},
     "rollover-cli": {
         "rollover-model", "rollover-fs", "rollover-elf", "rollover-kb",
-        "rollover-analysis", "rollover-report",
+        "rollover-analysis", "rollover-report", "rollover-image", "rollover-sandbox",
+        "rollover-unpack",
     },
 }
 

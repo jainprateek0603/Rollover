@@ -419,10 +419,7 @@ pub fn scan_target(
         for b in kb.baselines.iter().filter(|b| b.distro == d.id) {
             let version_ok = match (&b.max_version, &d.version_id) {
                 (None, _) => true,
-                (Some(max), Some(v)) => match (leading_version(v), Version::parse(max)) {
-                    (Some(v), Some(max)) => v <= max,
-                    _ => false,
-                },
+                (Some(max), Some(v)) => release_at_most(v, max),
                 (Some(_), None) => false,
             };
             let abi_ok = objects.iter().any(|o| {
@@ -560,12 +557,26 @@ pub fn scan_target(
     })
 }
 
-/// Leading dotted-number part of a version string ("21.02.3" -> 21.2.3, "12" -> 12).
-fn leading_version(s: &str) -> Option<Version> {
+/// Whether a release (`VERSION_ID`, e.g. "21.02.7") is at most `max` (e.g. "21.02"),
+/// comparing only as many components as `max` has: 21.02.7 belongs to the 21.02 series.
+fn release_at_most(v: &str, max: &str) -> bool {
+    let parts = max.split('.').count();
+    let Some(lead) = leading_text(v) else {
+        return false;
+    };
+    let head: Vec<&str> = lead.split('.').take(parts).collect();
+    match (Version::parse(&head.join(".")), Version::parse(max)) {
+        (Some(v), Some(m)) => v <= m,
+        _ => false,
+    }
+}
+
+fn leading_text(s: &str) -> Option<&str> {
     let end = s
         .find(|c: char| !(c.is_ascii_digit() || c == '.'))
         .unwrap_or(s.len());
-    Version::parse(s[..end].trim_end_matches('.'))
+    let t = s[..end].trim_end_matches('.');
+    (!t.is_empty()).then_some(t)
 }
 
 fn summarise(objects: &[ObjectReport], system: &[Finding]) -> Summary {
@@ -590,3 +601,20 @@ fn summarise(objects: &[ObjectReport], system: &[Finding]) -> Summary {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod release_tests {
+    use super::release_at_most;
+
+    #[test]
+    fn releases_compare_within_the_series() {
+        assert!(release_at_most("21.02.7", "21.02"));
+        assert!(release_at_most("21.02", "21.02"));
+        assert!(release_at_most("19.07.10", "21.02"));
+        assert!(!release_at_most("22.03.5", "21.02"));
+        assert!(release_at_most("12", "12"));
+        assert!(release_at_most("12.4", "12"));
+        assert!(!release_at_most("13", "12"));
+        assert!(!release_at_most("SNAPSHOT", "21.02"));
+    }
+}

@@ -10,10 +10,12 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use rollover_analysis::config::{self, Config, OutputFormat, parse_size};
-use rollover_analysis::{RULES, ScanOptions, rule_info, scan};
+use rollover_analysis::{RULES, ScanOptions, rule_info, scan_target};
 use rollover_fs::WalkLimits;
 use rollover_kb::Kb;
-use rollover_model::{Report, Risk};
+use rollover_model::{InputInfo, InputKind, PathText, Report, Risk, RootCandidate};
+use rollover_sandbox::{Limits, Sandbox};
+use rollover_unpack::{UnpackConfig, Unpacked};
 
 // Wired in so the dependency rules of docs/ARCHITECTURE.md section 6 are exercised.
 use rollover_elf as _;
@@ -31,6 +33,13 @@ enum Format {
     Text,
     Json,
     Html,
+    Sarif,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum DataFormat {
+    Text,
+    Json,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -50,8 +59,17 @@ enum RulesFormat {
 
 #[derive(Debug, Args)]
 struct ScanArgs {
-    /// Directory (root file system) or ELF file.
+    /// Directory (root file system), ELF file or firmware image (any other file; unpacked
+    /// with unblob in a sandbox).
     path: PathBuf,
+    /// Root file system to analyse: a directory relative to PATH (directory input) or to
+    /// the extraction directory (image input). Default for images: the largest root found.
+    #[arg(long)]
+    rootfs: Option<PathBuf>,
+    /// Unpack images into this directory and keep it (created if absent, must be empty).
+    /// Default: a temporary directory removed after the run.
+    #[arg(long)]
+    work_dir: Option<PathBuf>,
     /// Output format; repeat for several (requires -o). Default: text.
     #[arg(long = "format", value_enum)]
     formats: Vec<Format>,
@@ -81,8 +99,27 @@ struct ScanArgs {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Analyse a root file system directory or a single ELF file.
+    /// Analyse a root file system directory, a single ELF file or a firmware image.
     Scan(ScanArgs),
+    /// Unpack a firmware image with unblob in the sandbox and list what was found.
+    Unpack {
+        image: PathBuf,
+        /// Output directory (created if absent, must be empty); kept afterwards.
+        #[arg(short = 'o', long = "output")]
+        output: PathBuf,
+        #[arg(long, value_enum, default_value = "text")]
+        format: DataFormat,
+        /// Configuration file ([unpack] section).
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+    /// Compare two JSON reports (for example a firmware and its upgrade).
+    Diff {
+        old: PathBuf,
+        new: PathBuf,
+        #[arg(long, value_enum, default_value = "text")]
+        format: DataFormat,
+    },
     /// Describe a rule.
     Explain {
         /// Rule ID, e.g. RO-ABI-001.
@@ -159,7 +196,238 @@ fn render(report: &Report, f: Format) -> String {
         Format::Text => rollover_report::to_text(report),
         Format::Json => rollover_report::to_json(report),
         Format::Html => rollover_report::to_html(report),
+        Format::Sarif => rollover_report::to_sarif(report, RULES),
     }
+}
+
+/// A relative path made of normal components only (no `..`, no root).
+fn checked_relative(p: &Path) -> Result<PathBuf, String> {
+    if p.as_os_str().is_empty() {
+        return Err("--rootfs must not be empty".into());
+    }
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            std::path::Component::Normal(n) => out.push(n),
+            std::path::Component::CurDir => {}
+            _ => {
+                return Err(format!(
+                    "--rootfs {} must be a relative path without ..",
+                    p.display()
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// `base/rel` when every component is a real directory (no symbolic link is followed).
+fn real_subdir(base: &Path, rel: &Path) -> Result<PathBuf, String> {
+    let mut cur = base.to_path_buf();
+    for c in rel.components() {
+        cur.push(c);
+        match std::fs::symlink_metadata(&cur) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => {
+                return Err(format!(
+                    "{} is not a directory (symbolic links are not followed)",
+                    cur.display()
+                ));
+            }
+            Err(e) => return Err(format!("{}: {e}", cur.display())),
+        }
+    }
+    Ok(cur)
+}
+
+fn is_elf_file(path: &Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    let mut head = [0u8; 4];
+    let mut f = std::fs::File::open(path)?;
+    let n = f.read(&mut head)?;
+    Ok(n == 4 && rollover_fs::is_elf(&head))
+}
+
+fn sandbox_for(u: &config::UnpackOptions) -> Result<Sandbox, ExitCode> {
+    let bwrap = u.bwrap.clone().unwrap_or_else(|| "bwrap".into());
+    let prlimit = u.prlimit.clone().unwrap_or_else(|| "prlimit".into());
+    Sandbox::new(bwrap.as_ref(), prlimit.as_ref()).map_err(|e| {
+        eprintln!("rollover: {e}; refusing to unpack the image without it");
+        ExitCode::from(3)
+    })
+}
+
+fn unpack_config(u: &config::UnpackOptions) -> UnpackConfig {
+    let d = UnpackConfig::default();
+    let l = Limits::default();
+    UnpackConfig {
+        unblob: u.unblob.clone().map_or(d.unblob, Into::into),
+        extra_read_only: u.extra_read_only.iter().map(PathBuf::from).collect(),
+        limits: Limits {
+            wall_time: u
+                .wall_time
+                .map_or(l.wall_time, std::time::Duration::from_secs),
+            output_bytes: u.max_output.unwrap_or(l.output_bytes),
+            output_entries: u.max_entries.unwrap_or(l.output_entries),
+            file_size: u.max_file_size.unwrap_or(l.file_size),
+            ..l
+        },
+        depth: u.depth.unwrap_or(d.depth),
+        processes: u.processes.unwrap_or(d.processes),
+    }
+}
+
+/// Creates `dir` if absent; it must then be empty.
+fn prepare_dir(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if rd.next().is_some() {
+        return Err(format!("{} is not empty", dir.display()));
+    }
+    Ok(())
+}
+
+/// A temporary work directory removed on drop.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> std::io::Result<Self> {
+        let base = std::env::temp_dir();
+        for n in 0..1000u32 {
+            let d = base.join(format!("rollover-{}-{n}", std::process::id()));
+            match std::fs::create_dir(&d) {
+                Ok(()) => return Ok(TempDir(d)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(std::io::Error::other("cannot create a temporary directory"))
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        rollover_unpack::remove_tree(&self.0);
+    }
+}
+
+fn do_unpack(image: &Path, work: &Path, cfg: &Config) -> Result<Unpacked, ExitCode> {
+    let sandbox = sandbox_for(&cfg.unpack)?;
+    rollover_unpack::unpack(image, work, &sandbox, &unpack_config(&cfg.unpack)).map_err(|e| {
+        eprintln!("rollover: cannot unpack {}: {e}", image.display());
+        ExitCode::from(3)
+    })
+}
+
+fn run_unpack(image: &Path, output: &Path, format: DataFormat, config: Option<&Path>) -> ExitCode {
+    let cfg = match load_config(config) {
+        Ok(c) => c,
+        Err(c) => return c,
+    };
+    if let Err(e) = prepare_dir(output) {
+        eprintln!("rollover: {e}");
+        return ExitCode::from(2);
+    }
+    let u = match do_unpack(image, output, &cfg) {
+        Ok(u) => u,
+        Err(c) => return c,
+    };
+    let text = match format {
+        DataFormat::Json => {
+            let mut s = serde_json::to_string_pretty(&u.image).expect("serialises");
+            s.push('\n');
+            s
+        }
+        DataFormat::Text => {
+            use std::os::unix::ffi::OsStrExt;
+            let report_like = image_summary(&u, image.as_os_str().as_bytes());
+            report_like.join("\n") + "\n"
+        }
+    };
+    if std::io::stdout().write_all(text.as_bytes()).is_err() {
+        return ExitCode::from(3);
+    }
+    match u.image.extraction.status.as_str() {
+        "complete" | "partial" => ExitCode::SUCCESS,
+        s => {
+            eprintln!("rollover: extraction {s}: {}", u.image.extraction.detail);
+            ExitCode::from(3)
+        }
+    }
+}
+
+fn image_summary(u: &Unpacked, image: &[u8]) -> Vec<String> {
+    let mut lines = vec![format!(
+        "Unpacked {} into {}",
+        rollover_report::sanitize(&String::from_utf8_lossy(image)),
+        u.extract_dir.display()
+    )];
+    let e = &u.image.extraction;
+    lines.push(format!(
+        "{}: {} ({}); {} bytes, {} entries extracted",
+        rollover_report::sanitize(&u.image.extractor),
+        e.status,
+        rollover_report::sanitize(&e.detail),
+        e.output_bytes,
+        e.output_entries
+    ));
+    for c in &u.image.chunks {
+        lines.push(format!(
+            "Chunk: {} {}..{} in {}",
+            rollover_report::sanitize(&c.handler),
+            c.start,
+            c.end,
+            rollover_report::sanitize(&c.file.text)
+        ));
+    }
+    for p in &u.image.problems {
+        lines.push(format!(
+            "Problem: {} in {}: {}",
+            rollover_report::sanitize(&p.kind),
+            rollover_report::sanitize(&p.file.text),
+            rollover_report::sanitize(&p.detail)
+        ));
+    }
+    let mut fake = rollover_report::context_lines_for_image(&u.image);
+    lines.append(&mut fake);
+    lines
+}
+
+fn run_diff(old: &Path, new: &Path, format: DataFormat) -> ExitCode {
+    let read = |p: &Path| -> Result<serde_json::Value, String> {
+        let meta = std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        if meta.len() > 2 << 30 {
+            return Err(format!("{}: larger than 2 GiB", p.display()));
+        }
+        let data = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        serde_json::from_slice(&data).map_err(|e| format!("{}: {e}", p.display()))
+    };
+    let (a, b) = match (read(old), read(new)) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(e), _) | (_, Err(e)) => {
+            eprintln!("rollover: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let d = match rollover_report::diff_reports(&a, &b) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("rollover: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let text = match format {
+        DataFormat::Text => rollover_report::diff_text(&d),
+        DataFormat::Json => {
+            let mut s = serde_json::to_string_pretty(&d).expect("serialises");
+            s.push('\n');
+            s
+        }
+    };
+    if std::io::stdout().write_all(text.as_bytes()).is_err() {
+        return ExitCode::from(3);
+    }
+    ExitCode::SUCCESS
 }
 
 fn run_scan(a: ScanArgs) -> ExitCode {
@@ -177,6 +445,7 @@ fn run_scan(a: ScanArgs) -> ExitCode {
                 OutputFormat::Text => Format::Text,
                 OutputFormat::Json => Format::Json,
                 OutputFormat::Html => Format::Html,
+                OutputFormat::Sarif => Format::Sarif,
             })
             .collect()
     } else {
@@ -227,10 +496,122 @@ fn run_scan(a: ScanArgs) -> ExitCode {
             max_depth: cfg.limits.max_depth.unwrap_or(defaults.max_depth),
         },
         reproducible: a.reproducible || cfg.report.reproducible == Some(true),
-        suppressions: cfg.suppressions,
+        suppressions: cfg.suppressions.clone(),
     };
     let path = &a.path;
-    let report = match pool.install(|| scan(path, &kb, &opts)) {
+    let meta = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("rollover: cannot analyse {}: {e}", path.display());
+            return ExitCode::from(3);
+        }
+    };
+    let rootfs = match a.rootfs.as_deref().map(checked_relative).transpose() {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("rollover: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    use std::os::unix::ffi::OsStrExt;
+    let path_text = PathText::from_bytes(path.as_os_str().as_bytes());
+    let rel_text = |r: &Path| PathText::from_bytes(r.as_os_str().as_bytes());
+    let elf = !meta.is_dir() && is_elf_file(path).unwrap_or(false);
+    // Kept alive until the analysis has finished; removed on drop.
+    let mut _temp: Option<TempDir> = None;
+    let (target, input, image) = if meta.is_dir() {
+        let target = match &rootfs {
+            Some(r) => match real_subdir(path, r) {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("rollover: --rootfs: {e}");
+                    return ExitCode::from(2);
+                }
+            },
+            None => path.clone(),
+        };
+        let input = InputInfo {
+            path: path_text,
+            kind: InputKind::Directory,
+            rootfs: rootfs.as_deref().map(rel_text),
+        };
+        (target, input, None)
+    } else if elf {
+        if rootfs.is_some() || a.work_dir.is_some() {
+            eprintln!(
+                "rollover: --rootfs and --work-dir apply to directories and images, not to an ELF file"
+            );
+            return ExitCode::from(2);
+        }
+        let input = InputInfo {
+            path: path_text,
+            kind: InputKind::File,
+            rootfs: None,
+        };
+        (path.clone(), input, None)
+    } else {
+        let work = match &a.work_dir {
+            Some(w) => {
+                if let Err(e) = prepare_dir(w) {
+                    eprintln!("rollover: --work-dir: {e}");
+                    return ExitCode::from(2);
+                }
+                w.clone()
+            }
+            None => match TempDir::new() {
+                Ok(t) => {
+                    let p = t.0.clone();
+                    _temp = Some(t);
+                    p
+                }
+                Err(e) => {
+                    eprintln!("rollover: cannot create a work directory: {e}");
+                    return ExitCode::from(3);
+                }
+            },
+        };
+        let mut u = match do_unpack(path, &work, &cfg) {
+            Ok(u) => u,
+            Err(c) => return c,
+        };
+        let chosen = match &rootfs {
+            Some(r) => Some(r.clone()),
+            None => u.image.roots.first().map(|c| PathBuf::from(&c.path.text)),
+        };
+        let target = match &chosen {
+            Some(r) => match real_subdir(&u.extract_dir, r) {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("rollover: --rootfs: {e}");
+                    return ExitCode::from(2);
+                }
+            },
+            None => u.extract_dir.clone(),
+        };
+        if let Some(r) = &chosen {
+            let key = rel_text(r);
+            match u.image.roots.iter_mut().find(|c| c.path.text == key.text) {
+                Some(c) => c.analysed = true,
+                None => u.image.roots.push(RootCandidate {
+                    path: key,
+                    analysed: true,
+                    reason: "selected with --rootfs".into(),
+                    entries: rollover_sandbox::measure(&target, u64::MAX, u64::MAX).entries,
+                }),
+            }
+        }
+        let input = InputInfo {
+            path: path_text,
+            kind: InputKind::Image,
+            rootfs: Some(
+                chosen
+                    .as_deref()
+                    .map_or_else(|| PathText::from_bytes(b"."), rel_text),
+            ),
+        };
+        (target, input, Some(u.image))
+    };
+    let report = match pool.install(|| scan_target(&target, input, image, &kb, &opts)) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("rollover: cannot analyse {}: {e}", path.display());
@@ -248,6 +629,7 @@ fn run_scan(a: ScanArgs) -> ExitCode {
                     Format::Text => "report.txt",
                     Format::Json => "report.json",
                     Format::Html => "report.html",
+                    Format::Sarif => "report.sarif",
                 };
                 if let Err(e) = std::fs::write(dir.join(name), render(&report, *f)) {
                     eprintln!("rollover: {}: {e}", dir.join(name).display());
@@ -284,6 +666,13 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Scan(args) => run_scan(args),
+        Command::Unpack {
+            image,
+            output,
+            format,
+            config,
+        } => run_unpack(&image, &output, format, config.as_deref()),
+        Command::Diff { old, new, format } => run_diff(&old, &new, format),
         Command::Explain { rule } => match rule_info(&rule) {
             Some(info) => {
                 print!("{}", rollover_report::explain(info));
