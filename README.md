@@ -13,8 +13,9 @@ needing source code:
 | GPS week number (10-bit) rolls over | 2038-11-21 00:00:00 GPS time |
 | Unsigned 32-bit seconds overflow | 2106-02-07 06:28:15 |
 
-> **Status: design phase.** This repository holds the researched design; implementation
-> starts with milestone M0 in [docs/PLAN.md](docs/PLAN.md).
+> **Status: milestone M0 (foundations).** Workspace, CI and corpus tooling exist; analysis
+> starts with milestone M1 in [docs/PLAN.md](docs/PLAN.md). Progress:
+> [docs/STATUS.md](docs/STATUS.md).
 
 ## Why
 
