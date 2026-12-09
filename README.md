@@ -13,9 +13,10 @@ needing source code:
 | GPS week number (10-bit) rolls over | 2038-11-21 00:00:00 GPS time |
 | Unsigned 32-bit seconds overflow | 2106-02-07 06:28:15 |
 
-> **Status: milestone M0 (foundations).** Workspace, CI and corpus tooling exist; analysis
-> starts with milestone M1 in [docs/PLAN.md](docs/PLAN.md). Progress:
-> [docs/STATUS.md](docs/STATUS.md).
+> **Status: v0.1 (milestone M1, static core).** Scans a root file system directory or a
+> single ELF file: C library and ABI detection, per-object time ABI, JSON and text output.
+> Next: linking graph, HTML report and suppressions (v0.2), see [docs/PLAN.md](docs/PLAN.md).
+> Progress: [docs/STATUS.md](docs/STATUS.md).
 
 ## Why
 
@@ -40,32 +41,73 @@ check. Details: [docs/RESEARCH.md](docs/RESEARCH.md).
 
 For each ELF object: its ABI, C library, language runtime and **time ABI** (time32, time64,
 mixed, none observed, unknown), plus findings. Each finding has a rule ID, risk, confidence,
-the rollover date it concerns, the evidence (for example `clock_gettime@GLIBC_2.4` bound to
-`/lib/libc.so.6`), the expected failure and a remediation. For the system: C library
-capability, kernel, linking between time32 and time64 objects, and (later) file systems,
-time-zone data, NTP and GPS components.
+the rollover date it concerns, the evidence (for example the import `clock_gettime` with
+version `GLIBC_2.4`), the expected failure and a remediation. For the system: the C
+library and whether it has time64 entry points, the distribution and the kernel version
+(from module `vermagic`). Linking between time32 and time64 objects (v0.2), file systems,
+time-zone data, NTP and GPS components (v0.3 and later) follow.
 
 There is deliberately **no "safe" label**: the clean result is "no issue found", always
 listed with what could not be checked.
 
-Planned terminal output (illustrative):
+Example (a small armhf root file system built from the test corpus):
 
 ```
-$ rollover scan ./rootfs
-rootfs  libc glibc 2.31 (arm, dual-time)  kernel 4.14.180 (32-bit, from module vermagic)
-HIGH  RO-KRN-001  32-bit kernel older than 5.1: no time64 syscalls          system
-HIGH  RO-LIB-001  glibc 2.31 has no 64-bit time entry points                lib/libc.so.6
-HIGH  RO-ABI-001  reads the wall clock with 32-bit time_t                   usr/sbin/crond
-      evidence: time@GLIBC_2.4, clock_gettime@GLIBC_2.4 -> lib/libc.so.6
-...
-412 ELF objects: 37 at-risk, 12 review, 351 no issue found, 12 not analysable
+$ rollover scan demo
+Rollover 0.1.0 report for demo
+Knowledge base 2026.12.1 (8ba02fa9cc5b)
+
+System
+  C library: glibc 2.39 at lib/libc.so.6 (time64: yes; used by 5 objects)
+  Distribution: debian 12
+
+Objects: 6 ELF objects (6 files): 2 at risk, 1 to review, 2 no issue found, 1 not analysable
+Time ABI: time32 2, time64 1, none-observed 2, unknown 1
+
+System findings
+  RO-BASE-001 Distribution baseline implies 32-bit time_t (info/low)
+
+At risk
+  usr/bin/logger  [time32, arm]
+      RO-ABI-003 32-bit time_t object converts calendar time (medium/high): localtime, mktime
+  usr/bin/ntpclient  [time32, arm]
+      RO-ABI-001 32-bit time_t object reads or sets the wall clock (high/high): clock_gettime, gettimeofday, time
+
+Review
+  usr/bin/plugin  [none-observed, arm]
+      RO-ABI-010 Time function looked up by name at run time (medium/low): dlsym, "clock_gettime"
+
+Not analysable: 1 (static-no-imports 1)
+Blind spots (RO-META-002): dlopen()/LD_PRELOAD, custom 32-bit time storage, far-future arithmetic, protocol fields.
+Highest risk: high
 ```
+
+## Usage
+
+Build with Rust 1.85 or later: `cargo build --release` gives `target/release/rollover`.
+
+```
+rollover scan <PATH> [--format text|json]... [-o DIR] [--fail-on high|medium|low|never]
+                     [--jobs N] [--max-file-size SIZE] [--kb DIR] [--reproducible]
+rollover explain <RULE-ID>
+rollover kb (list | show <KEY> | verify) [--kb DIR]
+```
+
+`PATH` is a root file system directory or one ELF file. Without `-o` the report goes to
+standard output (text by default); with `-o DIR` each `--format` is written to
+`DIR/report.txt` or `DIR/report.json`. The JSON report (`rollover.report/1`) is the
+canonical output. Exit status: 0 no finding at or above `--fail-on` (default `high`),
+1 such findings exist, 2 usage or configuration error, 3 the analysis could not run.
+Static analysis never executes anything from the input.
 
 ## What it cannot see
 
 - Time stored in the program's own 32-bit fields, file formats or network protocols.
 - Code reached only through `dlopen` or `LD_PRELOAD`.
-- Static binaries without symbols (unknown until the heuristics milestone).
+- Static binaries without a recognised runtime (reported as not analysable until the
+  heuristics milestone; Go binaries are recognised from their build information).
+- Whether a uClibc-ng 1.0.46 or later library was built with `UCLIBC_USE_TIME64`
+  (reported as unknown until v0.4/v0.5).
 - RTOS and bare-metal firmware, and GPS receiver firmware on separate chips.
 - Whether an imported function is actually called.
 
@@ -90,7 +132,9 @@ HIGH  RO-ABI-001  reads the wall clock with 32-bit time_t                   usr/
 | [docs/RULES.md](docs/RULES.md) | rule catalogue |
 | [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) | hostile-input and sandbox design |
 | [docs/PLAN.md](docs/PLAN.md) | milestones, acceptance criteria, validation corpus, risks |
-| [data/](data/) | knowledge base: ABI table, generated glibc/musl symbol maps |
+| [data/](data/) | knowledge base: ABI table, generated glibc/musl symbol maps, version timeline |
+| [corpus/README.md](corpus/README.md) | Tier 1 test corpus: toolchains, probes, expected labels, evaluation |
+| [CHANGELOG.md](CHANGELOG.md) | changes per release |
 
 ## Responsible use
 
