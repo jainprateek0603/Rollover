@@ -14,6 +14,7 @@ built here is committed; `corpus/out/` and `corpus/toolchains/` are ignored by g
 | `gen-expected.py` | writes `expected.toml` from the matrix (`--check` for CI) |
 | `expected.toml` | generated labels: `time_bits` (ground truth), `time_abi` (what a symbol-level classifier must say), `hazards` |
 | `verify.py` | independent readelf-based cross-check of built files against `expected.toml` |
+| `evaluate.py` | stages a root file system per toolchain (C library + probes), runs `rollover scan` and checks the M1 acceptance criteria; writes `out/evaluation.json` |
 
 Python 3.12 or later, standard library only.
 
@@ -24,6 +25,7 @@ sudo $(python3 corpus/fetch-toolchains.py --apt)   # pinned cross compilers
 python3 corpus/fetch-toolchains.py                 # tarball toolchains with pinned sha256
 python3 corpus/build.py                            # every installed toolchain
 python3 corpus/verify.py
+cargo build --release && python3 corpus/evaluate.py
 ```
 
 ## Adding a toolchain

@@ -93,6 +93,14 @@ jobs:
         run: python3 corpus/fetch-toolchains.py $BOOTLIN
       - run: python3 corpus/build.py ubuntu-armhf-glibc ubuntu-i686-glibc ubuntu-x86_64-glibc ubuntu-x86_64-musl $BOOTLIN
       - run: python3 corpus/verify.py
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --release --locked -p rollover-cli
+      - name: M1 acceptance criteria on the corpus
+        run: python3 corpus/evaluate.py
+      - run: cargo test --locked -p rollover-elf --test corpus
 
   kb-reproducible:
     # The committed knowledge base must match what tools/kbgen.py writes at the pinned
