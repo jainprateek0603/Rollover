@@ -98,7 +98,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --release --locked -p rollover-cli
-      - name: M1 acceptance criteria on the corpus
+      - name: M1 and M2 acceptance criteria on the corpus
         run: python3 corpus/evaluate.py
       - run: cargo test --locked -p rollover-elf --test corpus
 
@@ -112,8 +112,9 @@ jobs:
       - run: diff -u data/time-symbols.toml "$RUNNER_TEMP/time-symbols.toml"
 
   perf:
-    # docs/PLAN.md M1: a 10,000-file synthetic tree (2,000 ELF objects) in under 10 s on
-    # 4 cores. GitHub's ubuntu-24.04 runners for public repositories have 4 CPUs.
+    # docs/PLAN.md M1: a 10,000-file synthetic tree (2,000 ELF objects, linked against a
+    # C library and 100 shared libraries) in under 10 s on 4 cores. GitHub's ubuntu-24.04
+    # runners for public repositories have 4 CPUs.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -145,6 +146,6 @@ jobs:
       - name: Run each target for 60 s
         working-directory: fuzz
         run: |
-          for t in elf_facts dynamic_segment saferoot_resolver; do
+          for t in elf_facts dynamic_segment saferoot_resolver loader_config; do
             cargo fuzz run -O "$t" -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10
           done
