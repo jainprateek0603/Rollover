@@ -1,0 +1,43 @@
+# cargo-deny configuration (docs/THREAT-MODEL.md T12).
+# Run with: cargo deny check
+
+[graph]
+all-features = true
+
+[advisories]
+# Every RustSec advisory (vulnerability, unmaintained, unsound, yanked) fails the check
+# unless listed here with a reason.
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Permissive licences compatible with distributing Rollover as MIT OR Apache-2.0.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+# The list is a policy, not an inventory; unused entries are fine.
+unused-allowed-license = "allow"
+
+[licenses.private]
+# Workspace crates are not published; their licence is still checked above.
+ignore = false
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Only crates.io; no git or alternative registries.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
