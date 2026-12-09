@@ -737,3 +737,218 @@ fn suppressions_mark_findings_and_leave_them_listed() {
     let json = serde_json::to_string(&r).unwrap();
     assert!(json.contains("\"suppressed\":\"reviewed\""));
 }
+
+fn image_facts() -> ImageInfo {
+    use rollover_model::*;
+    let fs = |kind, offset, inode_size, bigtime, year| FileSystemFact {
+        kind,
+        file: PathText::from_bytes(b"image"),
+        offset,
+        source: "superblock".into(),
+        inode_size,
+        bigtime,
+        max_year: Some(year),
+        detail: "test".into(),
+    };
+    ImageInfo {
+        size: 1,
+        sha256: "00".repeat(32),
+        extractor: "unblob test".into(),
+        extraction: Extraction {
+            status: "limit".into(),
+            detail: "output entry limit of 10 reached".into(),
+            limits: ExtractionLimits {
+                wall_time_s: 1,
+                output_bytes: 1,
+                output_entries: 10,
+                file_size: 1,
+            },
+            output_bytes: 1,
+            output_entries: 11,
+        },
+        chunks: vec![],
+        unknown_chunks: 2,
+        unknown_bytes: 100,
+        problems: vec![],
+        detached: vec![],
+        roots: vec![
+            RootCandidate {
+                path: PathText::from_bytes(b"a"),
+                analysed: true,
+                reason: "test".into(),
+                entries: 9,
+            },
+            RootCandidate {
+                path: PathText::from_bytes(b"b"),
+                analysed: false,
+                reason: "test".into(),
+                entries: 1,
+            },
+        ],
+        kernels: vec![KernelImage {
+            path: PathText::from_bytes(b"k/vmlinux"),
+            offset: 0,
+            version: "5.4.238".into(),
+            banner: "Linux version 5.4.238".into(),
+            class: Some(ElfClass::Elf32),
+            class_from: Some("embedded configuration (CONFIG_64BIT)".into()),
+            config: Some(KernelConfig {
+                sixty_four_bit: false,
+                compat_32bit_time: Some(false),
+            }),
+        }],
+        filesystems: vec![
+            fs(FsKind::Squashfs, 0, None, None, 2106),
+            fs(FsKind::Ext4, 4096, Some(128), None, 2038),
+            fs(FsKind::Ext4, 8192, Some(256), None, 2446),
+            fs(FsKind::Xfs, 16384, None, Some(false), 2038),
+            fs(FsKind::Xfs, 32768, None, Some(true), 2486),
+        ],
+    }
+}
+
+#[test]
+fn image_and_component_rules() {
+    let t = Tree::new("image");
+    let lib = SynthElf {
+        exports: vec![
+            (b"__libc_start_main".to_vec(), None),
+            (b"time".to_vec(), None),
+            (b"clock_gettime".to_vec(), None),
+        ],
+        ..SynthElf::default()
+    }
+    .build();
+    let prog = |extra: &[u8]| {
+        let mut b = SynthElf {
+            interp: Some(b"/lib/ld-musl-armhf.so.1".to_vec()),
+            needed: vec![b"libc.so".to_vec()],
+            imports: vec![plain("time")],
+            ..SynthElf::default()
+        }
+        .build();
+        b.extend_from_slice(extra);
+        b
+    };
+    let mut tzif1 = b"TZif\0".to_vec();
+    tzif1.extend_from_slice(&[0; 40]);
+    t.put("lib/libc.so", &lib)
+        .link("lib/ld-musl-armhf.so.1", "libc.so")
+        .put(
+            "bin/busybox",
+            &prog(b"\0BusyBox v1.36.1 (2024-01-01)\0[\0[[\0ntpd\0sh\0"),
+        )
+        .link("usr/sbin/ntpd", "../../bin/busybox")
+        .put(
+            "usr/sbin/gpsd",
+            &prog(b"\0%s: %s (revision %s)\n\x003.21\0"),
+        )
+        .put("sbin/mke2fs", &prog(b"\x001.46.4\0mke2fs %s (%s)\n\0"))
+        .put("usr/share/zoneinfo/UTC", &tzif1)
+        .put("usr/share/zoneinfo/zone.tab", b"# not TZif\n");
+    let kb = Kb::embedded().unwrap();
+    let input = InputInfo {
+        path: PathText::from_bytes(b"fw.bin"),
+        kind: InputKind::Image,
+        rootfs: Some(PathText::from_bytes(b"a")),
+    };
+    let r = scan_target(
+        &t.0,
+        input,
+        Some(image_facts()),
+        &kb,
+        &ScanOptions {
+            reproducible: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let sys = system_rules(&r);
+    for want in [
+        "RO-LIB-001",
+        "RO-KRN-002",
+        "RO-KRN-003",
+        "RO-FS-001",
+        "RO-FS-002",
+        "RO-FS-003",
+        "RO-TZ-001",
+        "RO-META-001",
+        "RO-META-002",
+    ] {
+        assert!(sys.contains(&want), "{want} missing from {sys:?}");
+    }
+    // One per qualifying file system: ext4/128 and xfs without bigtime, not the others.
+    assert_eq!(sys.iter().filter(|r| **r == "RO-FS-001").count(), 1);
+    assert_eq!(sys.iter().filter(|r| **r == "RO-FS-002").count(), 1);
+    assert_eq!(r.system.kernel.len(), 1);
+    assert_eq!(r.system.kernel[0].version, "5.4.238");
+    let names: Vec<(&str, &str)> = r
+        .system
+        .components
+        .iter()
+        .map(|c| (c.name.as_str(), c.version.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("busybox", "1.36.1"),
+            ("e2fsprogs", "1.46.4"),
+            ("gpsd", "3.21")
+        ]
+    );
+    let bb = &r.system.components[0];
+    assert_eq!(bb.features, ["ntpd"]);
+    assert!(
+        bb.evidence.contains("installed as usr/sbin/ntpd"),
+        "{}",
+        bb.evidence
+    );
+    assert_eq!(rules(obj(&r, "bin/busybox")), ["RO-ABI-001", "RO-NTP-001"]);
+    let gps = obj(&r, "usr/sbin/gpsd");
+    assert_eq!(rules(gps), ["RO-ABI-001", "RO-GPS-002"]);
+    assert_eq!(
+        gps.findings[1].confidence,
+        Some(rollover_model::Confidence::Medium)
+    );
+    // 1.46.4 is the first release with 256-byte inodes everywhere.
+    assert_eq!(rules(obj(&r, "sbin/mke2fs")), ["RO-ABI-001"]);
+    let z = r.system.zoneinfo.as_ref().unwrap();
+    assert_eq!((z.files, z.by_version.get("1").copied()), (1, Some(1)));
+    let meta2 = r.findings.iter().find(|f| f.rule == "RO-META-002").unwrap();
+    let notes: Vec<String> = meta2.evidence.iter().map(|e| format!("{e:?}")).collect();
+    assert!(
+        notes.iter().any(|n| n.contains("extraction limit")),
+        "{notes:?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("not analysed in this run (select one with --rootfs): b")),
+        "{notes:?}"
+    );
+    assert_eq!(r.input.kind, InputKind::Image);
+    assert!(r.image.is_some());
+}
+
+#[test]
+fn kernel_rule_needs_time32_objects_and_an_explicit_config() {
+    let t = Tree::new("krn3");
+    t.put("etc/hostname", b"x");
+    let kb = Kb::embedded().unwrap();
+    let input = InputInfo {
+        path: PathText::from_bytes(b"fw.bin"),
+        kind: InputKind::Image,
+        rootfs: None,
+    };
+    let opts = ScanOptions {
+        reproducible: true,
+        ..Default::default()
+    };
+    let r = scan_target(&t.0, input.clone(), Some(image_facts()), &kb, &opts).unwrap();
+    assert!(!system_rules(&r).contains(&"RO-KRN-003"));
+    // Without the option in the configuration (kernels before 5.1), nothing is said.
+    let mut im = image_facts();
+    im.kernels[0].config.as_mut().unwrap().compat_32bit_time = None;
+    let r = scan_target(&t.0, input, Some(im), &kb, &opts).unwrap();
+    assert!(!system_rules(&r).contains(&"RO-KRN-003"));
+}

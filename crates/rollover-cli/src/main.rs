@@ -588,6 +588,17 @@ fn run_scan(a: ScanArgs) -> ExitCode {
             },
             None => u.extract_dir.clone(),
         };
+        if chosen.is_some() {
+            match rollover_unpack::detach_nested(&target, &work.join("nested")) {
+                Ok(moved) => {
+                    u.image.detached = moved.iter().take(1000).map(|p| rel_text(p)).collect();
+                }
+                Err(e) => {
+                    eprintln!("rollover: cannot move nested extraction directories aside: {e}");
+                    return ExitCode::from(3);
+                }
+            }
+        }
         if let Some(r) = &chosen {
             let key = rel_text(r);
             match u.image.roots.iter_mut().find(|c| c.path.text == key.text) {

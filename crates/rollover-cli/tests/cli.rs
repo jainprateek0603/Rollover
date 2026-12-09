@@ -364,3 +364,247 @@ fn rules_explain_and_usage_errors() {
     let o = rollover(&["scan", "/nonexistent-rollover-input"]);
     assert_eq!(o.status.code(), Some(3));
 }
+
+#[test]
+fn rootfs_selects_a_directory_inside_the_input() {
+    let outer = Tree::new("rootfs-outer");
+    let inner = sample("rootfs-inner");
+    // Copy the sample tree under outer/fw/root.
+    let dest = outer.0.join("fw/root");
+    std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    assert!(
+        Command::new("cp")
+            .arg("-a")
+            .arg(&inner.0)
+            .arg(&dest)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (out, _) = scan_json(&outer.0, &["--rootfs", "fw/root", "--fail-on", "never"]);
+    let v: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v["input"]["rootfs"]["text"], "fw/root");
+    assert_eq!(v["summary"]["objects"].as_u64(), Some(63));
+    validate(&committed_schema(), &committed_schema(), &v, "$").unwrap();
+    for bad in ["../x", "/etc", "fw/missing"] {
+        let o = rollover(&["scan", outer.0.to_str().unwrap(), "--rootfs", bad]);
+        assert_eq!(o.status.code(), Some(2), "{bad}");
+    }
+    // A symbolic link is not followed.
+    std::os::unix::fs::symlink("/usr", outer.0.join("fw/link")).unwrap();
+    let o = rollover(&["scan", outer.0.to_str().unwrap(), "--rootfs", "fw/link"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("symbolic links are not followed"));
+}
+
+#[test]
+fn sarif_output_has_rules_and_located_results() {
+    let t = sample("sarif");
+    let o = rollover(&[
+        "scan",
+        t.0.to_str().unwrap(),
+        "--format",
+        "sarif",
+        "--fail-on",
+        "never",
+    ]);
+    assert_eq!(o.status.code(), Some(0));
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["version"], "2.1.0");
+    let run = &v["runs"][0];
+    let rules = run["tool"]["driver"]["rules"].as_array().unwrap();
+    assert!(rules.iter().any(|r| r["id"] == "RO-LIB-002"));
+    let results = run["results"].as_array().unwrap();
+    assert!(!results.is_empty());
+    for r in results {
+        let idx = r["ruleIndex"].as_u64().unwrap() as usize;
+        assert_eq!(rules[idx]["id"], r["ruleId"]);
+        assert!(["error", "warning", "note"].contains(&r["level"].as_str().unwrap()));
+        let uri = r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+            .as_str()
+            .unwrap();
+        assert!(
+            !uri.starts_with('/') && !uri.contains(' ') && !uri.contains('<'),
+            "{uri}"
+        );
+        assert!(!r["message"]["text"].as_str().unwrap().contains('\u{1b}'));
+    }
+    assert!(results.iter().any(|r| {
+        r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+            .as_str()
+            .unwrap()
+            .starts_with("bin/%3Cscript%3E")
+    }));
+}
+
+#[test]
+fn diff_of_two_reports() {
+    let a = sample("diff-a");
+    let b = sample("diff-b");
+    // In b, the time32 library becomes time64.
+    let lib = SynthElf {
+        interp: None,
+        flags_1: 0,
+        soname: Some(b"libmix.so".to_vec()),
+        imports: vec![g("__time64", "GLIBC_2.34")],
+        exports: vec![(b"mix_now".to_vec(), None)],
+        ..SynthElf::default()
+    };
+    b.put(b"usr/lib/libmix.so", &lib.build());
+    let dir = Tree::new("diff-out");
+    let (ja, _) = scan_json(&a.0, &["--reproducible"]);
+    let (jb, _) = scan_json(&b.0, &["--reproducible"]);
+    std::fs::write(dir.0.join("a.json"), &ja).unwrap();
+    std::fs::write(dir.0.join("b.json"), &jb).unwrap();
+    let pa = dir.0.join("a.json");
+    let pb = dir.0.join("b.json");
+    let o = rollover(&[
+        "diff",
+        pa.to_str().unwrap(),
+        pb.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let d: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(d["schema"], "rollover.diff/1");
+    assert_eq!(d["time_abi_changed"], 1);
+    assert_eq!(d["time_abi_changes"][0]["path"], "usr/lib/libmix.so");
+    assert_eq!(d["time_abi_changes"][0]["old"], "time32");
+    assert_eq!(d["time_abi_changes"][0]["new"], "time64");
+    assert_eq!(
+        d["time_abi"]["time64"]["new"].as_u64().unwrap(),
+        d["time_abi"]["time64"]["old"].as_u64().unwrap() + 1
+    );
+    let text = rollover(&["diff", pa.to_str().unwrap(), pb.to_str().unwrap()]);
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(
+        text.contains("usr/lib/libmix.so: time32 -> time64"),
+        "{text}"
+    );
+    // Not a report.
+    std::fs::write(dir.0.join("x.json"), "{}").unwrap();
+    let o = rollover(&[
+        "diff",
+        pa.to_str().unwrap(),
+        dir.0.join("x.json").to_str().unwrap(),
+    ]);
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn images_are_refused_without_a_sandbox() {
+    let t = Tree::new("nosandbox");
+    t.put(b"fw.bin", b"not an ELF file, so a firmware image")
+        .put(b"cfg.toml", b"[unpack]\nbwrap = \"/nonexistent/bwrap\"\n");
+    let fw = t.0.join("fw.bin");
+    let cfg = t.0.join("cfg.toml");
+    let o = rollover(&[
+        "scan",
+        fw.to_str().unwrap(),
+        "--config",
+        cfg.to_str().unwrap(),
+    ]);
+    assert_eq!(o.status.code(), Some(3));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.contains("sandbox unavailable") && err.contains("refusing"),
+        "{err}"
+    );
+    let out = t.0.join("out");
+    let o = rollover(&[
+        "unpack",
+        fw.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+        "--config",
+        cfg.to_str().unwrap(),
+    ]);
+    assert_eq!(o.status.code(), Some(3));
+    // The configuration is validated.
+    t.put(b"bad.toml", b"[unpack]\nwall_time = 0\n");
+    let bad = t.0.join("bad.toml");
+    let o = rollover(&[
+        "scan",
+        fw.to_str().unwrap(),
+        "--config",
+        bad.to_str().unwrap(),
+    ]);
+    assert_eq!(o.status.code(), Some(2));
+}
+
+/// Whole pipeline on a SquashFS image of the sample tree (needs bubblewrap, unblob and
+/// mksquashfs; skipped without them unless ROLLOVER_REQUIRE_UNBLOB is set).
+#[test]
+fn image_scan_end_to_end() {
+    let have = |t: &str| {
+        Command::new("sh")
+            .args(["-c", &format!("command -v {t}")])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    if !(have("bwrap") && have("unblob") && have("mksquashfs")) {
+        assert!(
+            std::env::var_os("ROLLOVER_REQUIRE_UNBLOB").is_none(),
+            "tools missing"
+        );
+        eprintln!("skipped: bwrap, unblob or mksquashfs missing");
+        return;
+    }
+    let t = sample("image");
+    // A root needs a loader or BusyBox to be discovered.
+    t.put(b"lib/ld-linux-armhf.so.3", b"loader")
+        .put(b"etc/hostname", b"x");
+    let dir = Tree::new("image-out");
+    let img = dir.0.join("fw.sqsh");
+    assert!(
+        Command::new("mksquashfs")
+            .arg(&t.0)
+            .arg(&img)
+            .args(["-quiet", "-noappend", "-no-progress"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let work = dir.0.join("work");
+    let o = rollover(&[
+        "scan",
+        img.to_str().unwrap(),
+        "--format",
+        "json",
+        "--fail-on",
+        "never",
+        "--work-dir",
+        work.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    validate(&committed_schema(), &committed_schema(), &v, "$").unwrap();
+    assert_eq!(v["input"]["kind"], "image");
+    let im = &v["image"];
+    assert_eq!(im["roots"].as_array().unwrap().len(), 1);
+    assert_eq!(im["roots"][0]["analysed"], true);
+    assert_eq!(v["input"]["rootfs"]["text"], im["roots"][0]["path"]["text"]);
+    assert_eq!(v["summary"]["objects"].as_u64(), Some(63));
+    assert!(
+        v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["rule"] == "RO-FS-003")
+    );
+    assert!(
+        work.join("extract").is_dir(),
+        "--work-dir keeps the extraction"
+    );
+}

@@ -161,6 +161,7 @@ fn report() -> Report {
                 file: hostile_path("problem/"),
                 detail: HOSTILE.into(),
             }],
+            detached: vec![],
             roots: vec![RootCandidate {
                 path: hostile_path("root/"),
                 analysed: true,

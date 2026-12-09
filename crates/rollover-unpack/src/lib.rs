@@ -403,6 +403,7 @@ pub fn unpack(
                 entries: r.entries,
             })
             .collect(),
+        detached: Vec::new(),
         kernels,
         filesystems,
     };
@@ -451,6 +452,53 @@ pub fn make_readable(dir: &Path) {
 pub fn remove_tree(dir: &Path) {
     make_readable(dir);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Moves the directories unblob created inside a root file system for files with further
+/// chunks (`<name>_extract` next to the regular file `<name>`, for example an ELF file with
+/// appended data) to `aside`, keeping their relative paths, so the analysis sees the root
+/// as it is on the device. Returns the relative paths moved, sorted.
+pub fn detach_nested(root: &Path, aside: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut moved = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            if !e.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            let name = e.file_name();
+            let bytes = name.as_bytes();
+            let artefact = bytes
+                .strip_suffix(b"_extract")
+                .filter(|stem| !stem.is_empty())
+                .is_some_and(|stem| {
+                    std::fs::symlink_metadata(d.join(std::ffi::OsStr::from_bytes(stem)))
+                        .is_ok_and(|m| m.is_file())
+                });
+            if !artefact {
+                stack.push(e.path());
+                continue;
+            }
+            let rel = e
+                .path()
+                .strip_prefix(root)
+                .unwrap_or(&e.path())
+                .to_path_buf();
+            let dest = aside.join(&rel);
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::rename(e.path(), &dest)?;
+            moved.push(rel);
+        }
+    }
+    moved.sort();
+    Ok(moved)
 }
 
 /// Regular files below `dir` (no symlinks followed), skipping the given subtrees.

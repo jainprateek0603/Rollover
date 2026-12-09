@@ -720,6 +720,10 @@ pub struct ImageInfo {
     pub problems: Vec<ExtractionProblem>,
     /// Root file systems found in the extraction directory.
     pub roots: Vec<RootCandidate>,
+    /// Extraction directories the extractor created inside the analysed root for files
+    /// with further chunks (`<file>_extract`), moved aside before the analysis so the
+    /// root is analysed as it is on the device; relative to the root (at most 1,000).
+    pub detached: Vec<PathText>,
     pub kernels: Vec<KernelImage>,
     pub filesystems: Vec<FileSystemFact>,
 }

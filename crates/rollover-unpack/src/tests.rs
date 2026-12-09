@@ -271,3 +271,23 @@ fn tool_binds_cover_a_virtual_environment() {
     let (binds, _) = tool_binds(Path::new("/usr/bin/true"));
     assert!(binds.is_empty(), "{binds:?}");
 }
+
+#[test]
+fn nested_extractions_are_moved_aside() {
+    let d = Dir::new("nested");
+    let root = d.0.join("root");
+    std::fs::create_dir_all(root.join("usr/bin/prog_extract/0-10.elf32")).unwrap();
+    std::fs::write(root.join("usr/bin/prog"), "elf").unwrap();
+    // No sibling file: a real directory that happens to end in _extract stays.
+    std::fs::create_dir_all(root.join("opt/data_extract")).unwrap();
+    // A sibling that is a symlink does not count.
+    std::fs::create_dir_all(root.join("lib/link_extract")).unwrap();
+    symlink("/etc/passwd", root.join("lib/link")).unwrap();
+    let aside = d.0.join("nested");
+    let moved = detach_nested(&root, &aside).unwrap();
+    assert_eq!(moved, [PathBuf::from("usr/bin/prog_extract")]);
+    assert!(!root.join("usr/bin/prog_extract").exists());
+    assert!(aside.join("usr/bin/prog_extract/0-10.elf32").is_dir());
+    assert!(root.join("opt/data_extract").is_dir());
+    assert!(root.join("lib/link_extract").is_dir());
+}

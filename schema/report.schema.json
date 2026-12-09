@@ -879,6 +879,13 @@
             "$ref": "#/$defs/Chunk"
           }
         },
+        "detached": {
+          "description": "Extraction directories the extractor created inside the analysed root for files\nwith further chunks (`<file>_extract`), moved aside before the analysis so the\nroot is analysed as it is on the device; relative to the root (at most 1,000).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PathText"
+          }
+        },
         "extraction": {
           "$ref": "#/$defs/Extraction"
         },
@@ -942,6 +949,7 @@
         "unknown_bytes",
         "problems",
         "roots",
+        "detached",
         "kernels",
         "filesystems"
       ]
