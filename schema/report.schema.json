@@ -138,6 +138,8 @@
       },
       "required": [
         "name",
+        "path",
+        "found_via",
         "symbols"
       ]
     },
@@ -165,6 +167,8 @@
       },
       "required": [
         "id",
+        "version_id",
+        "pretty_name",
         "source"
       ]
     },
@@ -249,7 +253,9 @@
           },
           "required": [
             "kind",
-            "symbol"
+            "symbol",
+            "version",
+            "category"
           ]
         },
         {
@@ -282,7 +288,9 @@
           },
           "required": [
             "kind",
-            "abi"
+            "abi",
+            "libc",
+            "libc_version"
           ]
         },
         {
@@ -399,6 +407,8 @@
           "required": [
             "kind",
             "family",
+            "version",
+            "path",
             "detail"
           ]
         },
@@ -551,7 +561,12 @@
         "rule",
         "title",
         "risk",
-        "evidence"
+        "confidence",
+        "rollover",
+        "evidence",
+        "failure_mode",
+        "remediation",
+        "suppressed"
       ]
     },
     "InputInfo": {
@@ -713,6 +728,10 @@
       },
       "required": [
         "family",
+        "abi",
+        "version",
+        "time64_capable",
+        "path",
         "evidence",
         "users"
       ]
@@ -755,6 +774,7 @@
       },
       "required": [
         "dependencies",
+        "libc",
         "unresolved_symbols",
         "missing_versions"
       ]
@@ -936,19 +956,22 @@
       },
       "required": [
         "path",
-        "same_content",
         "sha256",
         "size",
         "kind",
         "class",
         "machine",
+        "abi",
         "linkage",
         "sections",
+        "interp",
         "needed",
+        "libc",
+        "link",
         "time_abi",
+        "runtime",
         "status",
-        "findings",
-        "warnings"
+        "findings"
       ]
     },
     "PathText": {
@@ -1051,7 +1074,9 @@
             }
           },
           "required": [
-            "kind"
+            "kind",
+            "version",
+            "goarch"
           ]
         },
         {
@@ -1262,6 +1287,7 @@
         "by_status",
         "by_time_abi",
         "findings_by_risk",
+        "highest_risk",
         "suppressed"
       ]
     },
@@ -1291,6 +1317,7 @@
       },
       "required": [
         "rule",
+        "path",
         "reason",
         "matched"
       ]
@@ -1323,6 +1350,7 @@
       },
       "required": [
         "libc",
+        "distro",
         "kernel"
       ]
     },

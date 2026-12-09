@@ -798,10 +798,14 @@ pub struct Statistics {
     pub unique_elf: u64,
 }
 
-/// JSON Schema (draft 2020-12) of the report, pretty-printed with a trailing newline.
+/// JSON Schema (draft 2020-12) of the report as serialised (fields omitted when empty are
+/// optional, all others required), pretty-printed with a trailing newline.
 /// `schema/report.schema.json` is this output; a test keeps the two in sync.
 pub fn report_schema_json() -> String {
-    let schema = schemars::schema_for!(Report);
+    let schema = schemars::generate::SchemaSettings::draft2020_12()
+        .for_serialize()
+        .into_generator()
+        .into_root_schema_for::<Report>();
     let mut s = serde_json::to_string_pretty(&schema).expect("schema serialises");
     s.push('\n');
     s
