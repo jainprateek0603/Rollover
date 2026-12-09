@@ -1,17 +1,735 @@
 //! Data types and the report schema. Depends on no other Rollover crate and performs no I/O.
 //!
-//! Skeleton created in milestone M0; see `docs/ARCHITECTURE.md` section 6.
+//! The types follow `docs/ARCHITECTURE.md` section 7. Everything that ends up in the JSON
+//! report derives `Serialize`; enums use kebab-case names, which are part of the report
+//! schema `rollover.report/1`.
 #![forbid(unsafe_code)]
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::{Deserialize, Serialize, Serializer};
 
 /// Version of the Rollover tool, taken from the workspace manifest.
 pub const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Identifier of the JSON report format.
+pub const REPORT_SCHEMA: &str = "rollover.report/1";
+
+// ---------------------------------------------------------------------------------------
+// Byte strings
+// ---------------------------------------------------------------------------------------
+
+/// Bytes taken from the input (symbol names, paths, library names). Firmware does not
+/// promise UTF-8, so the raw bytes are kept; serialisation is lossy UTF-8.
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ByteStr(pub Vec<u8>);
+
+impl ByteStr {
+    pub fn new(bytes: impl Into<Vec<u8>>) -> Self {
+        Self(bytes.into())
+    }
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+    pub fn lossy(&self) -> Cow<'_, str> {
+        String::from_utf8_lossy(&self.0)
+    }
+    pub fn is_utf8(&self) -> bool {
+        std::str::from_utf8(&self.0).is_ok()
+    }
+}
+
+impl fmt::Debug for ByteStr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}", self.lossy())
+    }
+}
+
+impl fmt::Display for ByteStr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.lossy())
+    }
+}
+
+impl From<&str> for ByteStr {
+    fn from(s: &str) -> Self {
+        Self(s.as_bytes().to_vec())
+    }
+}
+
+impl From<&[u8]> for ByteStr {
+    fn from(s: &[u8]) -> Self {
+        Self(s.to_vec())
+    }
+}
+
+impl Serialize for ByteStr {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.lossy())
+    }
+}
+
+/// A path in the report: lossy text plus the exact bytes in base64 when the path is not
+/// valid UTF-8 (docs/THREAT-MODEL.md T7).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct PathText {
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base64: Option<String>,
+}
+
+impl PathText {
+    pub fn from_bytes(bytes: &[u8]) -> Self {
+        match std::str::from_utf8(bytes) {
+            Ok(s) => Self {
+                text: s.to_owned(),
+                base64: None,
+            },
+            Err(_) => Self {
+                text: String::from_utf8_lossy(bytes).into_owned(),
+                base64: Some(base64_encode(bytes)),
+            },
+        }
+    }
+}
+
+/// Standard base64 (RFC 4648, with padding).
+pub fn base64_encode(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------
+// ELF facts (extracted, never judged)
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ElfClass {
+    Elf32,
+    Elf64,
+}
+
+impl ElfClass {
+    pub fn bits(self) -> u8 {
+        match self {
+            ElfClass::Elf32 => 32,
+            ElfClass::Elf64 => 64,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Endian {
+    Little,
+    Big,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ElfKind {
+    /// `ET_EXEC`.
+    Executable,
+    /// `ET_DYN` that is a program (has `PT_INTERP` or `DF_1_PIE`).
+    PieExecutable,
+    /// `ET_DYN` without the marks of a program.
+    SharedLibrary,
+    /// `ET_REL` with a `.modinfo` section.
+    KernelModule,
+    /// Other `ET_REL`.
+    Relocatable,
+    /// `ET_CORE`.
+    Core,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Linkage {
+    /// Has `DT_NEEDED` entries or a `PT_INTERP`: uses a dynamic loader.
+    Dynamic,
+    /// No dynamic loader, no `PT_DYNAMIC`.
+    Static,
+    /// Position-independent static executable: `PT_DYNAMIC` for self-relocation only.
+    StaticPie,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SectionState {
+    /// Section headers including `.symtab`.
+    Present,
+    /// Section headers without `.symtab` (`strip`).
+    Stripped,
+    /// No usable section headers (`sstrip` or corrupted).
+    Missing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+pub enum Runtime {
+    /// Go build information (`\xff Go buildinf:`).
+    Go {
+        version: Option<String>,
+        goarch: Option<String>,
+    },
+    /// Rust standard library markers.
+    Rust,
+}
+
+/// A string of interest found in a read-only data region.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct StringHit {
+    pub text: String,
+    /// File offset of the first byte.
+    pub offset: u64,
+}
+
+/// An undefined dynamic symbol.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct Import {
+    pub name: ByteStr,
+    /// Version name from `DT_VERNEED` (e.g. `GLIBC_2.34`).
+    pub version: Option<ByteStr>,
+    /// File the version belongs to (`vn_file`, e.g. `libc.so.6`).
+    pub version_file: Option<ByteStr>,
+    pub weak: bool,
+}
+
+/// A defined dynamic symbol with global or weak binding.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct Export {
+    pub name: ByteStr,
+    /// Version name from `DT_VERDEF`.
+    pub version: Option<ByteStr>,
+    /// Non-default version (`name@VER` rather than `name@@VER`).
+    pub hidden: bool,
+}
+
+/// Everything Rollover extracts from one ELF file (docs/ARCHITECTURE.md section 7).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ElfFacts {
+    pub class: ElfClass,
+    pub endian: Endian,
+    pub machine: u16,
+    pub flags: u32,
+    pub elf_type: u16,
+    pub kind: ElfKind,
+    pub interp: Option<ByteStr>,
+    pub needed: Vec<ByteStr>,
+    pub soname: Option<ByteStr>,
+    pub rpath: Vec<ByteStr>,
+    pub runpath: Vec<ByteStr>,
+    pub imports: Vec<Import>,
+    pub exports: Vec<Export>,
+    /// Version names defined by the object (`DT_VERDEF`), e.g. `GLIBC_2.34`.
+    pub verdefs: Vec<ByteStr>,
+    pub linkage: Linkage,
+    pub sections: SectionState,
+    pub runtime: Option<Runtime>,
+    pub strings: Vec<StringHit>,
+    /// `.comment` entries (compiler identification).
+    pub comment: Vec<String>,
+    pub modinfo_vermagic: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------------------
+// Knowledge-level enums
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LibcFamily {
+    Glibc,
+    Musl,
+    UclibcNg,
+    Bionic,
+}
+
+impl LibcFamily {
+    pub fn name(self) -> &'static str {
+        match self {
+            LibcFamily::Glibc => "glibc",
+            LibcFamily::Musl => "musl",
+            LibcFamily::UclibcNg => "uclibc-ng",
+            LibcFamily::Bionic => "bionic",
+        }
+    }
+}
+
+/// How a C library sizes `time_t` on an ABI (data/abi.toml).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TimeMode {
+    /// 64-bit for every C library on this ABI.
+    Always64,
+    /// glibc: 32-bit by default, 64-bit with `-D_TIME_BITS=64` (>= 2.34).
+    Dual,
+    /// musl: 32-bit before 1.2.0, 64-bit with redirected names since.
+    Redirect,
+    /// uClibc-ng: whole-library build switch, no renames.
+    Switch,
+    /// Bionic on 32-bit ABIs.
+    Always32,
+    /// 64-bit only.
+    Single64,
+    /// No port of this C library for the ABI.
+    None,
+    /// Not verified.
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TimeAbi {
+    Time32,
+    Time64,
+    Mixed,
+    NoneObserved,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UnknownReason {
+    /// Statically linked, no recognised runtime (v1 has no static heuristics).
+    StaticNoImports,
+    /// uClibc-ng >= 1.0.46: the `UCLIBC_USE_TIME64` state of the library is not known.
+    UclibcTime64State,
+    /// The C library this object uses could not be identified.
+    UnknownLibc,
+    /// The ABI is not in data/abi.toml or the C library has no verified mode on it.
+    UnknownAbi,
+    /// The file could not be parsed.
+    ParseError,
+}
+
+/// Category of a legacy time symbol (data/time-symbols.toml), ordered by severity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Category {
+    AbiOnly,
+    IpcMetadata,
+    Usage,
+    Interval,
+    FileTime,
+    Conversion,
+    Deadline,
+    WallclockSet,
+    WallclockRead,
+}
+
+impl Category {
+    pub fn name(self) -> &'static str {
+        match self {
+            Category::AbiOnly => "abi-only",
+            Category::IpcMetadata => "ipc-metadata",
+            Category::Usage => "usage",
+            Category::Interval => "interval",
+            Category::FileTime => "file-time",
+            Category::Conversion => "conversion",
+            Category::Deadline => "deadline",
+            Category::WallclockSet => "wallclock-set",
+            Category::WallclockRead => "wallclock-read",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Risk {
+    Info,
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Confidence {
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Rollover {
+    /// Already failing or able to corrupt data today.
+    AlreadyNow,
+    /// NTP era 0 ends 2036-02-07.
+    Ntp2036,
+    /// Signed 32-bit `time_t` overflows 2038-01-19.
+    Unix2038,
+    /// GPS week-number rollover 2038-11-21.
+    Wnro2038,
+    /// Unsigned 32-bit seconds overflow 2106-02-07.
+    Unix2106,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Status {
+    AtRisk,
+    Review,
+    NoIssueFound,
+    NotAnalysable,
+}
+
+impl Status {
+    pub fn name(self) -> &'static str {
+        match self {
+            Status::AtRisk => "at-risk",
+            Status::Review => "review",
+            Status::NoIssueFound => "no-issue-found",
+            Status::NotAnalysable => "not-analysable",
+        }
+    }
+}
+
+impl TimeAbi {
+    pub fn name(self) -> &'static str {
+        match self {
+            TimeAbi::Time32 => "time32",
+            TimeAbi::Time64 => "time64",
+            TimeAbi::Mixed => "mixed",
+            TimeAbi::NoneObserved => "none-observed",
+            TimeAbi::Unknown => "unknown",
+        }
+    }
+}
+
+impl Risk {
+    pub fn name(self) -> &'static str {
+        match self {
+            Risk::Info => "info",
+            Risk::Low => "low",
+            Risk::Medium => "medium",
+            Risk::High => "high",
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Rules and findings
+// ---------------------------------------------------------------------------------------
+
+/// Static description of a rule (docs/RULES.md); used by `rollover explain`.
+#[derive(Clone, Debug, Serialize)]
+pub struct RuleInfo {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub risk: Risk,
+    pub confidence: Option<Confidence>,
+    pub rollover: Option<Rollover>,
+    /// What triggers the rule.
+    pub trigger: &'static str,
+    pub failure_mode: Option<&'static str>,
+    pub remediation: Option<&'static str>,
+    /// Known false positives and negatives.
+    pub limits: Option<&'static str>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+pub enum Evidence {
+    /// An imported symbol and its category.
+    Import {
+        symbol: ByteStr,
+        version: Option<ByteStr>,
+        category: Option<Category>,
+    },
+    /// The object's ABI and C library.
+    Abi {
+        abi: String,
+        libc: Option<LibcFamily>,
+        libc_version: Option<String>,
+    },
+    /// A string found in the object.
+    StringRef {
+        text: String,
+        offset: u64,
+    },
+    Runtime {
+        runtime: Runtime,
+    },
+    /// A knowledge-base entry the conclusion depends on.
+    Kb {
+        key: String,
+        source: String,
+    },
+    Kernel {
+        version: String,
+        source: PathText,
+    },
+    /// The C library instance the conclusion depends on.
+    Libc {
+        family: LibcFamily,
+        version: Option<String>,
+        path: Option<PathText>,
+        detail: String,
+    },
+    /// A file in the input.
+    File {
+        path: PathText,
+        detail: String,
+    },
+    Note {
+        text: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Finding {
+    pub rule: &'static str,
+    pub title: String,
+    pub risk: Risk,
+    pub confidence: Option<Confidence>,
+    pub rollover: Option<Rollover>,
+    pub evidence: Vec<Evidence>,
+    pub failure_mode: Option<String>,
+    pub remediation: Option<String>,
+    /// Suppression reason from the configuration (M2); suppressed findings stay listed.
+    pub suppressed: Option<String>,
+}
+
+// ---------------------------------------------------------------------------------------
+// Report
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Report {
+    pub schema: &'static str,
+    pub tool: ToolInfo,
+    pub kb: KbInfo,
+    pub input: InputInfo,
+    /// Wall-clock facts about the run; omitted with `--reproducible`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<RunInfo>,
+    pub system: SystemInfo,
+    pub summary: Summary,
+    /// Findings about the input as a whole (C library, kernel, baseline, limitations).
+    pub findings: Vec<Finding>,
+    pub objects: Vec<ObjectReport>,
+    /// Files that could not be analysed and why.
+    pub issues: Vec<FileIssue>,
+    pub statistics: Statistics,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ToolInfo {
+    pub name: &'static str,
+    pub version: &'static str,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct KbInfo {
+    pub version: String,
+    /// SHA-256 over the knowledge-base files in a fixed order.
+    pub sha256: String,
+    /// `embedded` or the `--kb` directory.
+    pub source: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InputKind {
+    Directory,
+    File,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct InputInfo {
+    pub path: PathText,
+    pub kind: InputKind,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct RunInfo {
+    /// Seconds since the Unix epoch when the scan started.
+    pub started_unix: u64,
+    pub duration_ms: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct SystemInfo {
+    pub libc: Vec<LibcInstance>,
+    pub distro: Option<Distro>,
+    pub kernel: Vec<KernelFact>,
+}
+
+/// A C library found in (or inferred for) the input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LibcInstance {
+    pub family: LibcFamily,
+    pub version: Option<String>,
+    /// Whether the library has time64 entry points (or, for uClibc-ng, was built with
+    /// `UCLIBC_USE_TIME64`); `None` when it cannot be told.
+    pub time64_capable: Option<bool>,
+    /// The library file, when found in the input.
+    pub path: Option<PathText>,
+    /// How the version and capability were established.
+    pub evidence: Vec<String>,
+    /// Number of objects that use this instance.
+    pub users: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Distro {
+    pub id: String,
+    pub version_id: Option<String>,
+    pub pretty_name: Option<String>,
+    pub source: PathText,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct KernelFact {
+    pub version: String,
+    pub class: ElfClass,
+    pub source: PathText,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ObjectReport {
+    pub path: PathText,
+    /// Other paths with the same content (hard links, copies).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub same_content: Vec<PathText>,
+    pub sha256: String,
+    pub size: u64,
+    pub kind: ElfKind,
+    pub class: ElfClass,
+    pub machine: u16,
+    pub abi: Option<String>,
+    pub linkage: Linkage,
+    pub sections: SectionState,
+    pub interp: Option<ByteStr>,
+    pub needed: Vec<ByteStr>,
+    pub libc: Option<LibcFamily>,
+    pub time_abi: TimeAbi,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unknown_reason: Option<UnknownReason>,
+    pub runtime: Option<Runtime>,
+    pub status: Status,
+    pub findings: Vec<Finding>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum IssueKind {
+    /// Larger than `--max-file-size`.
+    TooLarge,
+    /// Could not be opened or read.
+    Unreadable,
+    /// ELF magic present but the file could not be parsed.
+    ParseError,
+    /// The parser panicked; the file was skipped.
+    InternalError,
+    /// FIFO, device or socket: recorded, never opened.
+    SpecialFile,
+    /// A walk limit (entries, depth) was reached.
+    LimitReached,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct FileIssue {
+    pub path: PathText,
+    pub kind: IssueKind,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Summary {
+    pub objects: u64,
+    pub by_status: BTreeMap<Status, u64>,
+    pub by_time_abi: BTreeMap<TimeAbi, u64>,
+    pub findings_by_risk: BTreeMap<Risk, u64>,
+    pub highest_risk: Option<Risk>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Statistics {
+    pub entries: u64,
+    pub directories: u64,
+    pub regular_files: u64,
+    pub symlinks: u64,
+    pub special_files: u64,
+    pub elf_files: u64,
+    /// ELF files after merging hard links and identical content.
+    pub unique_elf: u64,
+}
+
 #[cfg(test)]
 mod tests {
-    use super::TOOL_VERSION;
+    use super::*;
 
     #[test]
     fn tool_version_is_set() {
         assert!(!TOOL_VERSION.is_empty());
+    }
+
+    #[test]
+    fn base64_matches_rfc4648_vectors() {
+        let cases: [(&[u8], &str); 7] = [
+            (b"", ""),
+            (b"f", "Zg=="),
+            (b"fo", "Zm8="),
+            (b"foo", "Zm9v"),
+            (b"foob", "Zm9vYg=="),
+            (b"fooba", "Zm9vYmE="),
+            (b"foobar", "Zm9vYmFy"),
+        ];
+        for (input, want) in cases {
+            assert_eq!(base64_encode(input), want);
+        }
+    }
+
+    #[test]
+    fn path_text_keeps_non_utf8_bytes() {
+        let p = PathText::from_bytes(b"bin/\xffname");
+        assert_eq!(p.text, "bin/\u{fffd}name");
+        assert_eq!(p.base64.as_deref(), Some("YmluL/9uYW1l"));
+        assert_eq!(PathText::from_bytes(b"bin/ls").base64, None);
+    }
+
+    #[test]
+    fn categories_order_by_severity() {
+        assert!(Category::WallclockRead > Category::Deadline);
+        assert!(Category::Deadline > Category::Conversion);
+        assert!(Category::Interval > Category::AbiOnly);
+        assert!(Risk::High > Risk::Medium && Confidence::High > Confidence::Medium);
+    }
+
+    #[test]
+    fn enums_serialise_in_kebab_case() {
+        let j = serde_json::to_string(&(TimeAbi::NoneObserved, Status::NotAnalysable)).unwrap();
+        assert_eq!(j, r#"["none-observed","not-analysable"]"#);
     }
 }
