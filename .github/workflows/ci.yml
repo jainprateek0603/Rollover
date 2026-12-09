@@ -76,6 +76,19 @@ jobs:
           tool: cargo-audit@0.23.0
       - run: cargo audit --deny warnings
 
+  corpus:
+    # Pull-request subset of the Tier 1 matrix: the pinned Ubuntu toolchains.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 corpus/gen-expected.py --check
+      - name: Install pinned toolchains
+        run: |
+          sudo apt-get update
+          sudo $(python3 corpus/fetch-toolchains.py --apt)
+      - run: python3 corpus/build.py ubuntu-armhf-glibc ubuntu-i686-glibc ubuntu-x86_64-glibc ubuntu-x86_64-musl
+      - run: python3 corpus/verify.py
+
   kb-reproducible:
     # The committed knowledge base must match what tools/kbgen.py writes at the pinned
     # upstream tags; this also catches hand edits to data/time-symbols.toml.
