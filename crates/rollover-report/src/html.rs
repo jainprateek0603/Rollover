@@ -60,6 +60,7 @@ struct Page {
     libc: Vec<LibcRow>,
     distro: Option<String>,
     kernels: Vec<String>,
+    context: Vec<String>,
     system_findings: Vec<FindingView>,
     groups: Vec<Group>,
     objects: Vec<ObjectRow>,
@@ -297,6 +298,7 @@ pub fn to_html(r: &Report) -> String {
                 )
             })
             .collect(),
+        context: crate::context_lines(r),
         system_findings: r
             .findings
             .iter()

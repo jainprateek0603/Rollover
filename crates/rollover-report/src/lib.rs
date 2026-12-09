@@ -5,9 +5,13 @@
 //! escapes them as well (docs/THREAT-MODEL.md T6).
 #![forbid(unsafe_code)]
 
+mod diff;
 mod html;
+mod sarif;
 
+pub use diff::{diff_reports, diff_text};
 pub use html::{BLIND_SPOTS, evidence_text, to_html};
+pub use sarif::to_sarif;
 
 use std::fmt::Write as _;
 
@@ -86,6 +90,101 @@ fn object_line(out: &mut String, o: &ObjectReport) {
     }
 }
 
+/// Lines describing the firmware image (extraction, chunks, roots, kernels, file
+/// systems) and the components and time-zone data of the root; firmware-derived text is
+/// sanitised.
+pub fn context_lines(r: &Report) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(root) = &r.input.rootfs {
+        out.push(format!("Root file system: {}", sanitize(&root.text)));
+    }
+    if let Some(im) = &r.image {
+        out.extend(context_lines_for_image(im));
+    }
+    for c in &r.system.components {
+        out.push(format!(
+            "Component: {} {} at {}{}",
+            sanitize(&c.name),
+            sanitize(&c.version),
+            sanitize(&c.path.text),
+            if c.features.is_empty() {
+                String::new()
+            } else {
+                format!(" (with {})", sanitize(&c.features.join(", ")))
+            }
+        ));
+    }
+    if let Some(z) = &r.system.zoneinfo {
+        let v: Vec<String> = z
+            .by_version
+            .iter()
+            .map(|(k, n)| format!("version {k}: {n}"))
+            .collect();
+        out.push(format!(
+            "Time zones: {} TZif files under {} ({})",
+            z.files,
+            sanitize(&z.directory.text),
+            v.join(", ")
+        ));
+    }
+    // Every line once more, so no field can carry a control character through.
+    out.iter().map(|l| sanitize(l)).collect()
+}
+
+/// Lines describing a firmware image: extraction, root candidates, kernels, file systems.
+pub fn context_lines_for_image(im: &rollover_model::ImageInfo) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let e = &im.extraction;
+    out.push(format!(
+        "Image: {} bytes, sha256 {}; {}: {} ({}); {} chunks, {} unknown stretches ({} bytes), {} problems",
+        im.size,
+        &im.sha256[..16.min(im.sha256.len())],
+        sanitize(&im.extractor),
+        e.status,
+        sanitize(&e.detail),
+        im.chunks.len(),
+        im.unknown_chunks,
+        im.unknown_bytes,
+        im.problems.len()
+    ));
+    for c in &im.roots {
+        out.push(format!(
+            "Root candidate: {} ({}; {} entries){}",
+            sanitize(&c.path.text),
+            sanitize(&c.reason),
+            c.entries,
+            if c.analysed { ", analysed" } else { "" }
+        ));
+    }
+    for k in &im.kernels {
+        out.push(format!(
+            "Kernel image: {} in {} ({}{})",
+            sanitize(&k.version),
+            sanitize(&k.path.text),
+            match (&k.class, &k.class_from) {
+                (Some(c), Some(f)) => format!("{}-bit from {}", c.bits(), sanitize(f)),
+                _ => "word size unknown".into(),
+            },
+            match k.config.as_ref().and_then(|c| c.compat_32bit_time) {
+                Some(true) => ", CONFIG_COMPAT_32BIT_TIME=y",
+                Some(false) => ", CONFIG_COMPAT_32BIT_TIME not set",
+                None => "",
+            }
+        ));
+    }
+    for f in &im.filesystems {
+        out.push(format!(
+            "File system: {} in {} at offset {} ({}; from {})",
+            f.kind.name(),
+            sanitize(&f.file.text),
+            f.offset,
+            sanitize(&f.detail),
+            sanitize(&f.source)
+        ));
+    }
+    out.iter().map(|l| sanitize(l)).collect()
+}
+
 /// Terminal and CI-log summary.
 pub fn to_text(r: &Report) -> String {
     let mut out = String::new();
@@ -138,6 +237,9 @@ pub fn to_text(r: &Report) -> String {
             k.class.bits(),
             sanitize(&k.source.text)
         );
+    }
+    for l in context_lines(r) {
+        let _ = writeln!(out, "  {l}");
     }
     let _ = writeln!(out);
 

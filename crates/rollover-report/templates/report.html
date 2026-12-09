@@ -49,6 +49,7 @@ ul.evidence { margin: 0.25rem 0; padding-left: 1.25rem; font-size: 0.9rem; }
 {% endfor %}</table></div>
 {% if let Some(d) = p.distro %}<p>Distribution: {{ d }}</p>{% endif %}
 {% for k in p.kernels %}<p>Kernel: {{ k }}</p>{% endfor %}
+{% for c in p.context %}<p>{{ c }}</p>{% endfor %}
 {% for f in p.system_findings %}{% include "finding.html" %}{% endfor %}
 </section>
 
