@@ -24,7 +24,7 @@ Total about 22-26 weeks. The original "medium" estimate matches M0-M2 (the origi
 - Corpus tooling (`corpus/`): scripts that download pinned cross toolchains (with
   checksums) and build the probe matrix below; `corpus/expected.toml` generated from the
   matrix.
-- Decide licence (D10) and repository visibility.
+- Licence (D10: MIT OR Apache-2.0) and visibility (public) are decided.
 
 Done when: CI is green; `python3 tools/kbgen.py` reproduces `data/time-symbols.toml`
 byte for byte; one toolchain builds the probe set.
@@ -151,12 +151,23 @@ Metrics per run: precision and recall per time-ABI class, unknown rate, runtime,
 | R9 | Legal exposure from analysing vendor images | L | H | local-only, user guidance, no redistribution |
 | R10 | Single maintainer bandwidth | H | M | milestones independently useful; M1 alone answers the core question |
 
+## Working rules
+
+- **One milestone per session.** Each milestone (M0, M1, ...) starts in a fresh working
+  session from the latest `main`, on its own branch (`m0-foundations`, `m1-static-core`,
+  ...). A session works on one milestone only and ends by pushing its branch.
+- **Handoff note.** The last commit of a milestone updates `docs/STATUS.md`: what was done,
+  acceptance criteria met or not, open issues, the exact next step. The next session
+  starts by reading `docs/STATUS.md`, `docs/PLAN.md` and `docs/ARCHITECTURE.md`.
+- **Merge before the next milestone.** A milestone branch is merged into `main` before the
+  next session starts.
+
+Decided: licence MIT OR Apache-2.0 (D10); repository public.
+
 ## Open decisions
 
 | Decision | Options | Needed by |
 |---|---|---|
-| Licence | MIT OR Apache-2.0 (proposed), GPL-3.0, other | M0 |
-| Repository visibility | public (portfolio) or private until v0.1 | M0 |
 | Crate name | `rollover` was unregistered on crates.io on 2026-12-09; reserve when publishing | M1 |
 | Sandbox dependency | bubblewrap (proposed) vs own namespace code | M3 |
 | Platforms | Linux + macOS for static analysis (proposed) | M1 |

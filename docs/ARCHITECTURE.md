@@ -411,5 +411,5 @@ Results attach to the matching findings as `Dynamic` evidence.
 | D7 | bubblewrap for the v2 sandbox | proposed | widely packaged, unprivileged; native namespaces later if needed |
 | D8 | Host-side clock shim on dynamic qemu-user; full-system QEMU fallback | proposed | only workable way to shift `CLOCK_REALTIME`; gated by the M4 spike |
 | D9 | Capstone only in `rollover-heur` | proposed | keeps the C dependency out of v1 |
-| D10 | License MIT OR Apache-2.0 | proposed | owner decision pending |
+| D10 | License MIT OR Apache-2.0 | accepted | Rust ecosystem convention; permissive |
 | D11 | Rust edition 2024, MSRV pinned in `Cargo.toml` | proposed | |
