@@ -454,6 +454,19 @@ name = "rollover-sandbox"
 version = "0.2.0"
 
 [[package]]
+name = "rollover-unpack"
+version = "0.2.0"
+dependencies = [
+ "flate2",
+ "rollover-image",
+ "rollover-model",
+ "rollover-sandbox",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "rustc-hash"
 version = "2.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

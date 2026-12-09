@@ -17,6 +17,7 @@ ALLOWED = {
     "rollover-image": {"rollover-model"},
     "rollover-report": {"rollover-model"},
     "rollover-sandbox": set(),
+    "rollover-unpack": {"rollover-model", "rollover-image", "rollover-sandbox"},
     "rollover-cli": {
         "rollover-model", "rollover-fs", "rollover-elf", "rollover-kb",
         "rollover-analysis", "rollover-report",

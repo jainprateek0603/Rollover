@@ -727,8 +727,10 @@ pub struct ImageInfo {
 /// How the sandboxed extraction ended.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Extraction {
-    /// `complete`, `failed` (the extractor exited with an error) or `limit` (a limit was
-    /// reached and the sandbox was stopped; the output is partial).
+    /// `complete`; `partial` (the extractor finished but reported problems, such as a
+    /// failed extractor command or a removed symbolic link); `failed` (the extractor
+    /// exited with an error); or `limit` (a limit was reached and the sandbox was
+    /// stopped; the output is partial).
     pub status: String,
     pub detail: String,
     pub limits: ExtractionLimits,

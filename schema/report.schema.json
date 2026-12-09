@@ -641,7 +641,7 @@
           "minimum": 0
         },
         "status": {
-          "description": "`complete`, `failed` (the extractor exited with an error) or `limit` (a limit was\nreached and the sandbox was stopped; the output is partial).",
+          "description": "`complete`; `partial` (the extractor finished but reported problems, such as a\nfailed extractor command or a removed symbolic link); `failed` (the extractor\nexited with an error); or `limit` (a limit was reached and the sandbox was\nstopped; the output is partial).",
           "type": "string"
         }
       },
