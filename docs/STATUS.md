@@ -88,8 +88,9 @@ four targets) found no crash; `loader_config` has not had a 1-hour run.
    instances, is resolved by the linking model.)
 5. `cargo deny` warns about duplicate `winnow` (toml 0.9 vs askama's parser) and `syn`
    2/3 (askama vs `ref-cast-impl` via schemars) versions; build-time only, warnings only.
-6. The M1 fuzzers' 1-hour runs are recorded separately (branch `m1-fuzz-result`); the new
-   `loader_config` target needs its 1-hour run before v1.0.
+6. The M1 fuzzers' 1-hour runs passed (3,601 s each, no crash; recorded on `main` in
+   ca78f00); the new `loader_config` target has had only 60 s smoke runs and needs its
+   1-hour run before v1.0.
 7. `--rootfs` is deferred to M3 (it belongs to root-file-system discovery in images).
 
 ## Next step
