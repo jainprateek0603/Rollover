@@ -275,7 +275,7 @@ legacy wrappers return `EOVERFLOW`; older libraries pass the kernel's truncated 
 | TZif version 1 only | zoneinfo headers | v2 |
 | glibc < 2.40 `utmp`/`wtmp`/`lastlog` 32-bit signed fields on affected ABIs | libc version + importers of `utmp` APIs | v2 |
 | known-bad components: BusyBox `ntpd` < 1.37.0, gpsd 3.20-3.22, e2fsprogs `mke2fs` < 1.46.4 | version strings + KB | v2 |
-| distro / build-system baseline (OpenWrt <= 21.02, Debian <= 12 armhf, Buildroot without `BR2_TIME_BITS_64`, Android 32-bit) | os-release etc. + KB | v1 (info only) |
+| distro baseline (OpenWrt <= 21.02, Debian <= 12 on 32-bit, Debian i386, Ubuntu armhf <= 23.10, Android 32-bit) | os-release etc. + KB | v1 (info only) |
 
 ### 8.8 Confidence, risk and status
 - **High**: direct evidence (import bound to a known libc on a known ABI; confirmed probe).
@@ -328,7 +328,7 @@ rollover confirm <ROOTFS> --probe <epoch|clock|filetime|ntp|bin:PATH> [--at <RFC
 
 ## 12. Dynamic confirmation (v2)
 
-Goal: turn Medium findings into High (or clear them) by observing behaviour.
+Goal: raise confidence in static findings, or add counter-evidence, by observing behaviour.
 
 - **Sandbox first** (bubblewrap): new user, mount, PID, IPC, UTS and network namespaces
   (loopback only), throwaway copy of the root file system, read-only host binaries,
@@ -339,8 +339,9 @@ Goal: turn Medium findings into High (or clear them) by observing behaviour.
   namespaces cannot shift `CLOCK_REALTIME`. A preload shim in the host-side (dynamically
   linked) QEMU offsets `CLOCK_REALTIME` reads and turns `settimeofday`/`clock_settime`/
   `adjtimex` into logged changes of the offset. Time32 guest calls then go through
-  QEMU's 32-bit conversion, which truncates much as the kernel does. Known gap: absolute-deadline waits pass the guest's
-  time to the host kernel unshifted; probes avoid them and timeouts mark "inconclusive".
+  QEMU's 32-bit conversion, which truncates much as the kernel does. Known gap:
+  absolute-deadline waits pass the guest's time to the host kernel unshifted; probes avoid
+  them and timeouts mark "inconclusive".
   **Spike in M4 must confirm the QEMU code paths before this design is final.** Fallback:
   full-system QEMU with `-rtc base=<date>` when the image boots.
 - **Probes** (use the image's own tools):

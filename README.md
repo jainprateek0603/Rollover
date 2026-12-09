@@ -28,7 +28,8 @@ The fix for 2038 on 32-bit systems is a rebuild with the right C library and fla
 
 Hospitals, factories and utilities usually hold only a vendor's image. They cannot tell
 whether the vendor rebuilt anything, and some failures arrive early: any program that
-computes a date more than about eleven years ahead already overflows today.
+computes a date more than about eleven years ahead (as of December 2026) already
+overflows today.
 
 Build-time checks exist (OpenEmbedded's `32bit-time` QA test) and so do source-level
 checkers, but firmware analysers such as EMBA, FACT, cwe_checker and unblob have no Y2038

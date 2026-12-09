@@ -32,8 +32,8 @@ era 1 start 2,085,978,496 (`0x7C558180`); GPS epoch 1980-01-06 = Unix 315,964,80
   - **single-time** (`__TIMESIZE == 64`): only 64-bit time.
 - Opt-in: a dual-time program gets 64-bit `time_t` only when built with
   `-D_TIME_BITS=64`, which glibc (>= 2.34) refuses unless `-D_FILE_OFFSET_BITS=64` is also set.
-- **Exact symbol set.** Comparing `libc.abilist` of 32-bit and 64-bit ABIs in glibc master
-  gives **92 time64 symbols**, identical on arm, i386 and mips n32. 90 are `GLIBC_2.34`;
+- **Exact symbol set.** Comparing `libc.abilist` of 32-bit and 64-bit ABIs in glibc 2.42
+  (unchanged in master) gives **92 time64 symbols**, identical on arm, i386 and mips n32. 90 are `GLIBC_2.34`;
   `__epoll_pwait2_time64` is `GLIBC_2.35`; `__ppoll64_chk` is `GLIBC_2.37`. The
   legacy-to-time64 pairs come from the `__REDIRECT` declarations in glibc's public headers
   (`time/time.h`, `io/sys/stat.h`, `sysdeps/unix/sysv/linux/sys/timex.h`, ...). Generated
@@ -217,7 +217,7 @@ The table is encoded in [`data/abi.toml`](../data/abi.toml).
 | Debian <= 12 (armel, armhf, ...) | 32 | [Debian 64-bit time](https://wiki.debian.org/ReleaseGoals/64bit-time) |
 | Debian 13 "trixie" | 64, **except i386** (kept 32-bit for old binaries) | same |
 | Ubuntu armhf 24.04 | 64 | [announcement](https://lists.ubuntu.com/archives/ubuntu-devel-announce/2024-March/001344.html) |
-| OpenEmbedded / Yocto | 64 for 32-bit glibc targets via `conf/distro/include/time64.inc`, included by `defaultsetup.conf` (default since 5.0 "Scarthgap", 2024, per vendor docs) | openembedded-core |
+| OpenEmbedded / Yocto | 64 on arm, armeb, mips o32 and 32-bit powerpc/x86 tunes via `conf/distro/include/time64.inc`, included by `defaultsetup.conf` (default since 5.0 "Scarthgap", 2024, per vendor docs) | openembedded-core |
 | Buildroot + glibc | 32 unless `BR2_TIME_BITS_64=y` (adds `-D_TIME_BITS=64`) | `Config.in`, `package/Makefile.in` |
 | Buildroot + uClibc-ng | 64 when uClibc-ng >= 1.0.46 and headers >= 5.1 | `package/uclibc/uclibc.mk` |
 | Android 32-bit | 32 | bionic docs |

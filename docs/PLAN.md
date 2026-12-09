@@ -66,8 +66,8 @@ hostile file names pass; two runs give byte-identical JSON.
 - Component versions (BusyBox, gpsd, e2fsprogs) and rules RO-KRN-003, RO-FS-001..004,
   RO-TZ-001, RO-NTP-001, RO-GPS-002; `diff`; SARIF.
 
-Done when: OpenWrt 21.02 vs 22.03 images of the same target show the expected change
-(time32 musl userland -> time64); extraction-bomb samples stay inside limits.
+Done when: OpenWrt 21.02 vs 22.03 images of the same 32-bit target show the expected
+change (time32 musl userland -> time64); extraction-bomb samples stay inside limits.
 
 ### M4 - Dynamic confirmation (v0.4)
 1. **Spike (first week, go/no-go):** check which guest time syscalls QEMU user mode serves
