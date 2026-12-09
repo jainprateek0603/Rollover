@@ -130,7 +130,9 @@ fn report() -> Report {
         input: InputInfo {
             path: hostile_path("/firmware/"),
             kind: InputKind::Directory,
+            rootfs: None,
         },
+        image: None,
         run: None,
         system: SystemInfo {
             libc: vec![LibcInstance {
@@ -153,6 +155,8 @@ fn report() -> Report {
                 class: ElfClass::Elf32,
                 source: hostile_path("lib/modules/"),
             }],
+            components: Vec::new(),
+            zoneinfo: None,
         },
         summary: Summary {
             objects: 1,

@@ -535,6 +535,21 @@ impl TreeIndex {
     }
 }
 
+impl TreeIndex {
+    /// Every entry below the directory `dir` (a resolved relative path, `b""` for the
+    /// root), at any depth, in byte order.
+    pub fn under<'a>(&'a self, dir: &[u8]) -> impl Iterator<Item = (&'a [u8], &'a Node)> + 'a {
+        let mut prefix = dir.to_vec();
+        if !prefix.is_empty() {
+            prefix.push(b'/');
+        }
+        self.nodes
+            .range(prefix.clone()..)
+            .take_while(move |(k, _)| k.starts_with(&prefix))
+            .map(|(k, n)| (k.as_slice(), n))
+    }
+}
+
 impl Lookup for TreeIndex {
     fn node(&self, rel: &[u8]) -> Node {
         if rel.is_empty() {

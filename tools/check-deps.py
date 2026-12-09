@@ -13,7 +13,8 @@ ALLOWED = {
     "rollover-fs": {"rollover-model"},
     "rollover-elf": {"rollover-model"},
     "rollover-kb": {"rollover-model"},
-    "rollover-analysis": {"rollover-model", "rollover-fs", "rollover-elf", "rollover-kb"},
+    "rollover-analysis": {"rollover-model", "rollover-fs", "rollover-elf", "rollover-kb", "rollover-image"},
+    "rollover-image": {"rollover-model"},
     "rollover-report": {"rollover-model"},
     "rollover-sandbox": set(),
     "rollover-cli": {

@@ -157,6 +157,29 @@ pub fn evidence_text(e: &Evidence) -> String {
             )
         }
         Evidence::Note { text } => s(text),
+        Evidence::FileSystem {
+            fs,
+            file,
+            offset,
+            detail,
+        } => format!(
+            "{} file system in {} at offset {offset}: {}",
+            fs.name(),
+            s(&file.text),
+            s(detail)
+        ),
+        Evidence::Component {
+            name,
+            version,
+            path,
+            detail,
+        } => format!(
+            "{} {} in {}: {}",
+            s(name),
+            s(version),
+            s(&path.text),
+            s(detail)
+        ),
     }
 }
 

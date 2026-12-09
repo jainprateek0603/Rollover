@@ -9,6 +9,7 @@ pub mod catalogue;
 pub mod classify;
 pub mod config;
 pub mod glob;
+pub mod image;
 pub mod inventory;
 pub mod link;
 pub mod system;
@@ -22,9 +23,9 @@ use rollover_elf::{Needles, Options as ElfOptions};
 use rollover_fs::WalkLimits;
 use rollover_kb::{Kb, Version};
 use rollover_model::{
-    ByteStr, Dependency, Evidence, Finding, InputInfo, InputKind, KbInfo, LibcFamily, LibcInstance,
-    LinkInfo, ObjectReport, PathText, REPORT_SCHEMA, Report, Risk, RunInfo, Summary, SystemInfo,
-    TOOL_VERSION, TimeAbi, TimeMode, ToolInfo,
+    ByteStr, Dependency, Evidence, Finding, ImageInfo, InputInfo, InputKind, KbInfo, LibcFamily,
+    LibcInstance, LinkInfo, ObjectReport, PathText, REPORT_SCHEMA, Report, Risk, RunInfo, Summary,
+    SystemInfo, TOOL_VERSION, TimeAbi, TimeMode, ToolInfo,
 };
 
 pub use catalogue::{RULES, rule_info};
@@ -66,6 +67,30 @@ pub fn needles(kb: &Kb) -> Needles {
 
 /// Scans a directory (root file system) or a single file.
 pub fn scan(path: &Path, kb: &Kb, opts: &ScanOptions) -> std::io::Result<Report> {
+    use std::os::unix::ffi::OsStrExt;
+    let kind = if std::fs::metadata(path)?.is_dir() {
+        InputKind::Directory
+    } else {
+        InputKind::File
+    };
+    let input = InputInfo {
+        path: PathText::from_bytes(path.as_os_str().as_bytes()),
+        kind,
+        rootfs: None,
+    };
+    scan_target(path, input, None, kb, opts)
+}
+
+/// Scans `target` (a directory or a single file) and describes the input as `input`:
+/// used for a root file system inside a directory (`--rootfs`) and for the root file
+/// system of an unpacked firmware image, whose facts come in `image`.
+pub fn scan_target(
+    path: &Path,
+    input: InputInfo,
+    image: Option<ImageInfo>,
+    kb: &Kb,
+    opts: &ScanOptions,
+) -> std::io::Result<Report> {
     let started = Instant::now();
     let started_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -357,6 +382,9 @@ pub fn scan(path: &Path, kb: &Kb, opts: &ScanOptions) -> std::io::Result<Report>
         system.distro = system::distro(root);
     }
     system.kernel = system::kernels(&inv.objects);
+    if let Some(im) = &image {
+        system.kernel.extend(image::kernels(im));
+    }
     let syscalls = kb
         .kernel_fact("time64-syscalls")
         .and_then(|k| Version::parse(&k.version));
@@ -425,15 +453,79 @@ pub fn scan(path: &Path, kb: &Kb, opts: &ScanOptions) -> std::io::Result<Report>
             }
         }
     }
-    if inv.objects.is_empty() {
-        findings.push(finding(
-            "RO-META-001",
-            vec![Evidence::Note {
-                text: "no analysable ELF file in the input".into(),
-            }],
-        ));
+    // Firmware context: components, time-zone data, image facts (docs/ARCHITECTURE.md 13).
+    if let (Some(root), Some(tree)) = (&inv.root, &inv.tree) {
+        for (i, c) in image::components(root, tree, &inv.objects, opts.max_file_size) {
+            objects[i]
+                .findings
+                .extend(image::component_findings(kb, &c));
+            system.components.push(c);
+        }
+        system.zoneinfo = image::zoneinfo(root, tree);
     }
-    findings.push(finding("RO-META-002", Vec::new()));
+    let time32 = objects
+        .iter()
+        .filter(|o| matches!(o.time_abi, TimeAbi::Time32 | TimeAbi::Mixed))
+        .count();
+    findings.extend(image::system_findings(
+        image.as_ref(),
+        system.zoneinfo.as_ref(),
+        time32,
+    ));
+
+    let mut meta001 = Vec::new();
+    if inv.objects.is_empty() {
+        meta001.push(Evidence::Note {
+            text: "no analysable ELF file in the input".into(),
+        });
+    }
+    let mut meta002 = Vec::new();
+    if let Some(im) = &image {
+        if im.unknown_chunks > 0 {
+            meta001.push(Evidence::Note {
+                text: format!(
+                    "{} bytes in {} stretches of the image were not identified by the extractor",
+                    im.unknown_bytes, im.unknown_chunks
+                ),
+            });
+        }
+        if im.extraction.status != "complete" {
+            meta002.push(Evidence::Note {
+                text: format!(
+                    "extraction {}: {}; the analysed tree may be incomplete",
+                    im.extraction.status, im.extraction.detail
+                ),
+            });
+        }
+        let others: Vec<&str> = im
+            .roots
+            .iter()
+            .filter(|r| !r.analysed)
+            .map(|r| r.path.text.as_str())
+            .collect();
+        if !others.is_empty() {
+            meta002.push(Evidence::Note {
+                text: format!(
+                    "further root file systems not analysed in this run (select one with --rootfs): {}",
+                    others.join(", ")
+                ),
+            });
+        }
+        if im.roots.is_empty() {
+            meta002.push(Evidence::Note {
+                text: "no root file system found in the image; the whole extraction directory was analysed".into(),
+            });
+        }
+        if im.kernels.iter().any(|k| k.class.is_none()) {
+            meta002.push(Evidence::Note {
+                text: "a kernel's word size could not be told (no embedded configuration, no compiler triplet in its banner); RO-KRN-001/002 were not evaluated for it".into(),
+            });
+        }
+    }
+    if !meta001.is_empty() {
+        findings.push(finding("RO-META-001", meta001));
+    }
+    findings.push(finding("RO-META-002", meta002));
 
     let suppressions = config::apply(&opts.suppressions, &mut objects, &mut findings);
     for o in &mut objects {
@@ -444,7 +536,6 @@ pub fn scan(path: &Path, kb: &Kb, opts: &ScanOptions) -> std::io::Result<Report>
         started_unix,
         duration_ms: started.elapsed().as_millis() as u64,
     });
-    use std::os::unix::ffi::OsStrExt;
     Ok(Report {
         schema: REPORT_SCHEMA,
         tool: ToolInfo {
@@ -456,14 +547,8 @@ pub fn scan(path: &Path, kb: &Kb, opts: &ScanOptions) -> std::io::Result<Report>
             sha256: kb.sha256.clone(),
             source: kb.source.clone(),
         },
-        input: InputInfo {
-            path: PathText::from_bytes(path.as_os_str().as_bytes()),
-            kind: if inv.kind == InputKind::Directory {
-                InputKind::Directory
-            } else {
-                InputKind::File
-            },
-        },
+        input,
+        image,
         run,
         system,
         summary,

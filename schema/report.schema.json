@@ -10,6 +10,17 @@
         "$ref": "#/$defs/Finding"
       }
     },
+    "image": {
+      "description": "Firmware image facts: extraction, chunks, root file systems, kernels, file systems.\nPresent when the input was a firmware image.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ImageInfo"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "input": {
       "$ref": "#/$defs/InputInfo"
     },
@@ -90,6 +101,73 @@
         "deadline",
         "wallclock-set",
         "wallclock-read"
+      ]
+    },
+    "Chunk": {
+      "description": "A chunk identified by the extractor.",
+      "type": "object",
+      "properties": {
+        "end": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "file": {
+          "description": "File holding the chunk: `image` for the input, else a path relative to the\nextraction directory.",
+          "$ref": "#/$defs/PathText"
+        },
+        "handler": {
+          "description": "Handler name, e.g. `squashfs_v4_le`, `uimage`, `lzma`.",
+          "type": "string"
+        },
+        "start": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "file",
+        "start",
+        "end",
+        "handler"
+      ]
+    },
+    "Component": {
+      "description": "A component and its version, read from a file of the root file system.",
+      "type": "object",
+      "properties": {
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "evidence": {
+          "description": "How the version was read.",
+          "type": "string"
+        },
+        "features": {
+          "description": "Component-specific facts, e.g. `ntpd` for a BusyBox with the ntpd applet.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "description": "`busybox`, `gpsd` or `e2fsprogs`.",
+          "type": "string"
+        },
+        "path": {
+          "$ref": "#/$defs/PathText"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "path",
+        "evidence",
+        "confidence"
       ]
     },
     "Confidence": {
@@ -477,7 +555,153 @@
             "kind",
             "text"
           ]
+        },
+        {
+          "description": "A file system found in a firmware image.",
+          "type": "object",
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "file": {
+              "description": "File holding the file system (`image` for the input itself), relative to the\nextraction directory.",
+              "$ref": "#/$defs/PathText"
+            },
+            "fs": {
+              "$ref": "#/$defs/FsKind"
+            },
+            "kind": {
+              "type": "string",
+              "const": "file-system"
+            },
+            "offset": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "fs",
+            "file",
+            "offset",
+            "detail"
+          ]
+        },
+        {
+          "description": "A component version read from a file of the root file system.",
+          "type": "object",
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "component"
+            },
+            "name": {
+              "type": "string"
+            },
+            "path": {
+              "$ref": "#/$defs/PathText"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "version",
+            "path",
+            "detail"
+          ]
         }
+      ]
+    },
+    "Extraction": {
+      "description": "How the sandboxed extraction ended.",
+      "type": "object",
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "limits": {
+          "$ref": "#/$defs/ExtractionLimits"
+        },
+        "output_bytes": {
+          "description": "Size and entry count of the extraction directory afterwards.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output_entries": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "status": {
+          "description": "`complete`, `failed` (the extractor exited with an error) or `limit` (a limit was\nreached and the sandbox was stopped; the output is partial).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "detail",
+        "limits",
+        "output_bytes",
+        "output_entries"
+      ]
+    },
+    "ExtractionLimits": {
+      "type": "object",
+      "properties": {
+        "file_size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output_entries": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "wall_time_s": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "wall_time_s",
+        "output_bytes",
+        "output_entries",
+        "file_size"
+      ]
+    },
+    "ExtractionProblem": {
+      "type": "object",
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "file": {
+          "$ref": "#/$defs/PathText"
+        },
+        "kind": {
+          "description": "Report type, e.g. `ExtractCommandFailedReport`, `MaliciousSymlinkRemoved`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "file",
+        "detail"
       ]
     },
     "FileIssue": {
@@ -496,6 +720,68 @@
       "required": [
         "path",
         "kind",
+        "detail"
+      ]
+    },
+    "FileSystemFact": {
+      "description": "A file system found in the image.",
+      "type": "object",
+      "properties": {
+        "bigtime": {
+          "description": "XFS: `bigtime` feature (v5 file systems only; v4 has none).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        },
+        "file": {
+          "description": "File holding it (`image` for the input), relative to the extraction directory.",
+          "$ref": "#/$defs/PathText"
+        },
+        "inode_size": {
+          "description": "ext2/3/4: inode size in bytes.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/FsKind"
+        },
+        "max_year": {
+          "description": "Last year its timestamps can represent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "offset": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source": {
+          "description": "`superblock` when Rollover parsed it, else the extractor handler that named it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "file",
+        "offset",
+        "source",
+        "inode_size",
+        "bigtime",
+        "max_year",
         "detail"
       ]
     },
@@ -569,6 +855,97 @@
         "suppressed"
       ]
     },
+    "FsKind": {
+      "type": "string",
+      "enum": [
+        "ext2",
+        "ext3",
+        "ext4",
+        "xfs",
+        "squashfs",
+        "jffs2",
+        "fat",
+        "exfat"
+      ]
+    },
+    "ImageInfo": {
+      "description": "Firmware image facts (docs/ARCHITECTURE.md 13).",
+      "type": "object",
+      "properties": {
+        "chunks": {
+          "description": "Chunks the extractor identified, in the input and in extracted files.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Chunk"
+          }
+        },
+        "extraction": {
+          "$ref": "#/$defs/Extraction"
+        },
+        "extractor": {
+          "description": "Extractor and version, e.g. `unblob 26.11.26`.",
+          "type": "string"
+        },
+        "filesystems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FileSystemFact"
+          }
+        },
+        "kernels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KernelImage"
+          }
+        },
+        "problems": {
+          "description": "Problems the extractor reported (failed extractor commands, removed symlinks, ...).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtractionProblem"
+          }
+        },
+        "roots": {
+          "description": "Root file systems found in the extraction directory.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RootCandidate"
+          }
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "unknown_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "unknown_chunks": {
+          "description": "Number and total size of the stretches no handler identified.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "size",
+        "sha256",
+        "extractor",
+        "extraction",
+        "chunks",
+        "unknown_chunks",
+        "unknown_bytes",
+        "problems",
+        "roots",
+        "kernels",
+        "filesystems"
+      ]
+    },
     "InputInfo": {
       "type": "object",
       "properties": {
@@ -577,6 +954,17 @@
         },
         "path": {
           "$ref": "#/$defs/PathText"
+        },
+        "rootfs": {
+          "description": "The analysed root file system, relative to the input directory or to the\nextraction directory of an image; absent when the input itself is analysed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PathText"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -585,10 +973,19 @@
       ]
     },
     "InputKind": {
-      "type": "string",
-      "enum": [
-        "directory",
-        "file"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "directory",
+            "file"
+          ]
+        },
+        {
+          "description": "A firmware image, unpacked in the sandbox (docs/ARCHITECTURE.md 13).",
+          "type": "string",
+          "const": "image"
+        }
       ]
     },
     "IssueKind": {
@@ -646,6 +1043,26 @@
         "source"
       ]
     },
+    "KernelConfig": {
+      "type": "object",
+      "properties": {
+        "compat_32bit_time": {
+          "description": "`CONFIG_COMPAT_32BIT_TIME`: `Some(true)` when set, `Some(false)` when the\nconfiguration says `is not set`, `None` when the option does not appear (kernels\nbefore 5.1 have no such option and always serve the 32-bit calls).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sixty_four_bit": {
+          "description": "`CONFIG_64BIT=y`.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sixty_four_bit",
+        "compat_32bit_time"
+      ]
+    },
     "KernelFact": {
       "type": "object",
       "properties": {
@@ -663,6 +1080,65 @@
         "version",
         "class",
         "source"
+      ]
+    },
+    "KernelImage": {
+      "description": "A Linux kernel found in the image (by its version banner).",
+      "type": "object",
+      "properties": {
+        "banner": {
+          "description": "The banner as found (`Linux version ...`), control characters removed.",
+          "type": "string"
+        },
+        "class": {
+          "description": "Word size of the kernel when it can be told (embedded configuration, else the\ncompiler triplet in the banner).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElfClass"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "class_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "config": {
+          "description": "Embedded configuration (`CONFIG_IKCONFIG`), when present.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KernelConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "path": {
+          "description": "File holding the banner, relative to the extraction directory (`image` for the\ninput).",
+          "$ref": "#/$defs/PathText"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "offset",
+        "version",
+        "banner",
+        "class",
+        "class_from",
+        "config"
       ]
     },
     "LibcFamily": {
@@ -1030,6 +1506,35 @@
         }
       ]
     },
+    "RootCandidate": {
+      "description": "A directory that looks like a root file system.",
+      "type": "object",
+      "properties": {
+        "analysed": {
+          "type": "boolean"
+        },
+        "entries": {
+          "description": "Entries below it (as counted during discovery).",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "path": {
+          "description": "Relative to the extraction directory.",
+          "$ref": "#/$defs/PathText"
+        },
+        "reason": {
+          "description": "Why it qualifies (top-level directories and loader or BusyBox found).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "analysed",
+        "reason",
+        "entries"
+      ]
+    },
     "RunInfo": {
       "type": "object",
       "properties": {
@@ -1325,6 +1830,13 @@
     "SystemInfo": {
       "type": "object",
       "properties": {
+        "components": {
+          "description": "Component versions found in the root file system (BusyBox, gpsd, e2fsprogs).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Component"
+          }
+        },
         "distro": {
           "anyOf": [
             {
@@ -1346,12 +1858,25 @@
           "items": {
             "$ref": "#/$defs/LibcInstance"
           }
+        },
+        "zoneinfo": {
+          "description": "Time-zone database of the root file system, when it has one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Zoneinfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "libc",
         "distro",
-        "kernel"
+        "kernel",
+        "components",
+        "zoneinfo"
       ]
     },
     "TimeAbi": {
@@ -1411,6 +1936,44 @@
           "type": "string",
           "const": "not-userland"
         }
+      ]
+    },
+    "Zoneinfo": {
+      "description": "TZif files of the root file system by format version.",
+      "type": "object",
+      "properties": {
+        "by_version": {
+          "description": "Number of files per TZif version (`1`, `2`, `3`, `4`).",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "directory": {
+          "description": "Directory searched, relative to the root.",
+          "$ref": "#/$defs/PathText"
+        },
+        "files": {
+          "description": "TZif files found (up to the cap of [`ZONEINFO_MAX_FILES`]).",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "version1_examples": {
+          "description": "Up to five example paths of version 1 files.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PathText"
+          }
+        }
+      },
+      "required": [
+        "directory",
+        "files",
+        "by_version",
+        "version1_examples"
       ]
     }
   }

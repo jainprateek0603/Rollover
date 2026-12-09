@@ -546,6 +546,22 @@ pub enum Evidence {
     Note {
         text: String,
     },
+    /// A file system found in a firmware image.
+    FileSystem {
+        fs: FsKind,
+        /// File holding the file system (`image` for the input itself), relative to the
+        /// extraction directory.
+        file: PathText,
+        offset: u64,
+        detail: String,
+    },
+    /// A component version read from a file of the root file system.
+    Component {
+        name: String,
+        version: String,
+        path: PathText,
+        detail: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -573,6 +589,10 @@ pub struct Report {
     pub tool: ToolInfo,
     pub kb: KbInfo,
     pub input: InputInfo,
+    /// Firmware image facts: extraction, chunks, root file systems, kernels, file systems.
+    /// Present when the input was a firmware image.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<ImageInfo>,
     /// Wall-clock facts about the run; omitted with `--reproducible`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run: Option<RunInfo>,
@@ -620,12 +640,18 @@ pub struct KbInfo {
 pub enum InputKind {
     Directory,
     File,
+    /// A firmware image, unpacked in the sandbox (docs/ARCHITECTURE.md 13).
+    Image,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct InputInfo {
     pub path: PathText,
     pub kind: InputKind,
+    /// The analysed root file system, relative to the input directory or to the
+    /// extraction directory of an image; absent when the input itself is analysed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rootfs: Option<PathText>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -640,6 +666,191 @@ pub struct SystemInfo {
     pub libc: Vec<LibcInstance>,
     pub distro: Option<Distro>,
     pub kernel: Vec<KernelFact>,
+    /// Component versions found in the root file system (BusyBox, gpsd, e2fsprogs).
+    pub components: Vec<Component>,
+    /// Time-zone database of the root file system, when it has one.
+    pub zoneinfo: Option<Zoneinfo>,
+}
+
+/// A component and its version, read from a file of the root file system.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Component {
+    /// `busybox`, `gpsd` or `e2fsprogs`.
+    pub name: String,
+    pub version: String,
+    pub path: PathText,
+    /// How the version was read.
+    pub evidence: String,
+    pub confidence: Confidence,
+    /// Component-specific facts, e.g. `ntpd` for a BusyBox with the ntpd applet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
+}
+
+/// TZif files of the root file system by format version.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Zoneinfo {
+    /// Directory searched, relative to the root.
+    pub directory: PathText,
+    /// TZif files found (up to the cap of [`ZONEINFO_MAX_FILES`]).
+    pub files: u64,
+    /// Number of files per TZif version (`1`, `2`, `3`, `4`).
+    pub by_version: BTreeMap<String, u64>,
+    /// Up to five example paths of version 1 files.
+    pub version1_examples: Vec<PathText>,
+}
+
+/// Most TZif files read per root file system.
+pub const ZONEINFO_MAX_FILES: u64 = 5_000;
+
+/// Firmware image facts (docs/ARCHITECTURE.md 13).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ImageInfo {
+    pub size: u64,
+    pub sha256: String,
+    /// Extractor and version, e.g. `unblob 26.11.26`.
+    pub extractor: String,
+    pub extraction: Extraction,
+    /// Chunks the extractor identified, in the input and in extracted files.
+    pub chunks: Vec<Chunk>,
+    /// Number and total size of the stretches no handler identified.
+    pub unknown_chunks: u64,
+    pub unknown_bytes: u64,
+    /// Problems the extractor reported (failed extractor commands, removed symlinks, ...).
+    pub problems: Vec<ExtractionProblem>,
+    /// Root file systems found in the extraction directory.
+    pub roots: Vec<RootCandidate>,
+    pub kernels: Vec<KernelImage>,
+    pub filesystems: Vec<FileSystemFact>,
+}
+
+/// How the sandboxed extraction ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Extraction {
+    /// `complete`, `failed` (the extractor exited with an error) or `limit` (a limit was
+    /// reached and the sandbox was stopped; the output is partial).
+    pub status: String,
+    pub detail: String,
+    pub limits: ExtractionLimits,
+    /// Size and entry count of the extraction directory afterwards.
+    pub output_bytes: u64,
+    pub output_entries: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ExtractionLimits {
+    pub wall_time_s: u64,
+    pub output_bytes: u64,
+    pub output_entries: u64,
+    pub file_size: u64,
+}
+
+/// A chunk identified by the extractor.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+pub struct Chunk {
+    /// File holding the chunk: `image` for the input, else a path relative to the
+    /// extraction directory.
+    pub file: PathText,
+    pub start: u64,
+    pub end: u64,
+    /// Handler name, e.g. `squashfs_v4_le`, `uimage`, `lzma`.
+    pub handler: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+pub struct ExtractionProblem {
+    /// Report type, e.g. `ExtractCommandFailedReport`, `MaliciousSymlinkRemoved`.
+    pub kind: String,
+    pub file: PathText,
+    pub detail: String,
+}
+
+/// A directory that looks like a root file system.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct RootCandidate {
+    /// Relative to the extraction directory.
+    pub path: PathText,
+    pub analysed: bool,
+    /// Why it qualifies (top-level directories and loader or BusyBox found).
+    pub reason: String,
+    /// Entries below it (as counted during discovery).
+    pub entries: u64,
+}
+
+/// A Linux kernel found in the image (by its version banner).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct KernelImage {
+    /// File holding the banner, relative to the extraction directory (`image` for the
+    /// input).
+    pub path: PathText,
+    pub offset: u64,
+    pub version: String,
+    /// The banner as found (`Linux version ...`), control characters removed.
+    pub banner: String,
+    /// Word size of the kernel when it can be told (embedded configuration, else the
+    /// compiler triplet in the banner).
+    pub class: Option<ElfClass>,
+    pub class_from: Option<String>,
+    /// Embedded configuration (`CONFIG_IKCONFIG`), when present.
+    pub config: Option<KernelConfig>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct KernelConfig {
+    /// `CONFIG_64BIT=y`.
+    pub sixty_four_bit: bool,
+    /// `CONFIG_COMPAT_32BIT_TIME`: `Some(true)` when set, `Some(false)` when the
+    /// configuration says `is not set`, `None` when the option does not appear (kernels
+    /// before 5.1 have no such option and always serve the 32-bit calls).
+    pub compat_32bit_time: Option<bool>,
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum FsKind {
+    Ext2,
+    Ext3,
+    Ext4,
+    Xfs,
+    Squashfs,
+    Jffs2,
+    Fat,
+    Exfat,
+}
+
+impl FsKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            FsKind::Ext2 => "ext2",
+            FsKind::Ext3 => "ext3",
+            FsKind::Ext4 => "ext4",
+            FsKind::Xfs => "xfs",
+            FsKind::Squashfs => "squashfs",
+            FsKind::Jffs2 => "jffs2",
+            FsKind::Fat => "fat",
+            FsKind::Exfat => "exfat",
+        }
+    }
+}
+
+/// A file system found in the image.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct FileSystemFact {
+    pub kind: FsKind,
+    /// File holding it (`image` for the input), relative to the extraction directory.
+    pub file: PathText,
+    pub offset: u64,
+    /// `superblock` when Rollover parsed it, else the extractor handler that named it.
+    pub source: String,
+    /// ext2/3/4: inode size in bytes.
+    pub inode_size: Option<u16>,
+    /// XFS: `bigtime` feature (v5 file systems only; v4 has none).
+    pub bigtime: Option<bool>,
+    /// Last year its timestamps can represent.
+    pub max_year: Option<u16>,
+    pub detail: String,
 }
 
 /// A C library found in (or inferred for) the input.

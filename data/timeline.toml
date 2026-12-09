@@ -4,7 +4,7 @@
 
 [meta]
 # Version of the knowledge base as a whole (all files in data/); bump on any change.
-version = "2026.12.1"
+version = "2026.12.2"
 
 # ---- C libraries ---------------------------------------------------------------------
 # time64_since      first release with time64 entry points (glibc, musl) or with the
@@ -117,4 +117,37 @@ checked = "Go master, December 2026"
 note = "syscall.Timespec is {Sec int32; Nsec int32}: file times and time-setting break in 2038; runtime.walltime zero-extends 32-bit seconds, so the wall clock holds until 2106"
 research = "7.1"
 source = "https://github.com/golang/go/issues/60248"
+verified = "2026-12-09"
+
+# ---- Components (RO-NTP-001, RO-GPS-002, RO-FS-004) ------------------------------------
+# component      name as reported in system.components
+# affected_from  first affected release (absent: every release before fixed_in)
+# fixed_in       first release without the problem
+
+[[component]]
+key = "busybox-ntpd-era"
+component = "busybox"
+fixed_in = "1.37.0"
+note = "BusyBox ntpd assumes NTP era 0 before commit 85acf71d (2023-01-17), first released in 1.37.0"
+research = "8"
+source = "https://git.busybox.net/busybox/commit/?id=85acf71d2579ebe4eec05c6f31901adffa700adc"
+verified = "2026-12-09"
+
+[[component]]
+key = "gpsd-week-rollback"
+component = "gpsd"
+affected_from = "3.20"
+fixed_in = "3.23"
+note = "gpsd 3.20-3.22 jumped back 1024 weeks in October 2021"
+research = "8"
+source = "https://us-cert.cisa.gov/ncas/current-activity/2021/10/21/gps-daemon-gpsd-rollover-bug"
+verified = "2026-12-09"
+
+[[component]]
+key = "e2fsprogs-small-inodes"
+component = "e2fsprogs"
+fixed_in = "1.46.4"
+note = "mke2fs before 1.46.4 created small and floppy ext2/3/4 file systems with 128-byte inodes"
+research = "5"
+source = "https://github.com/tytso/e2fsprogs/blob/master/doc/RelNotes/v1.46.4.txt"
 verified = "2026-12-09"

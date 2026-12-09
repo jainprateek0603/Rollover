@@ -16,6 +16,7 @@ rollover-model.workspace = true
 rollover-fs.workspace = true
 rollover-elf.workspace = true
 rollover-kb.workspace = true
+rollover-image.workspace = true
 rayon.workspace = true
 serde.workspace = true
 toml.workspace = true

@@ -390,6 +390,30 @@ pub struct RuntimeFact {
     pub verified: String,
 }
 
+/// A component release range with a time bug (RO-NTP-001, RO-GPS-002, RO-FS-004).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentFact {
+    pub key: String,
+    /// Component name as Rollover reports it (`busybox`, `gpsd`, `e2fsprogs`).
+    pub component: String,
+    /// First affected release (absent: every release before `fixed_in`).
+    pub affected_from: Option<String>,
+    /// First release without the problem.
+    pub fixed_in: String,
+    pub note: String,
+    pub research: String,
+    pub source: String,
+    pub verified: String,
+}
+
+/// Component facts the rules need; the knowledge base must contain each.
+pub const COMPONENT_KEYS: [&str; 3] = [
+    "busybox-ntpd-era",
+    "gpsd-week-rollback",
+    "e2fsprogs-small-inodes",
+];
+
 #[derive(Deserialize)]
 struct RawTimelineMeta {
     version: String,
@@ -403,6 +427,7 @@ struct RawTimeline {
     kernel: Vec<KernelFactKb>,
     baseline: Vec<Baseline>,
     runtime: Vec<RuntimeFact>,
+    component: Vec<ComponentFact>,
 }
 
 fn check_date(what: &str, d: &str) -> Result<(), KbError> {
@@ -440,6 +465,7 @@ pub struct Kb {
     pub kernel: Vec<KernelFactKb>,
     pub baselines: Vec<Baseline>,
     pub runtimes: Vec<RuntimeFact>,
+    pub components: Vec<ComponentFact>,
     pub version: String,
     pub sha256: String,
     /// `embedded` or the directory the files came from.
@@ -557,6 +583,22 @@ impl Kb {
         for r in &tl.runtime {
             check_date(&format!("runtime {}", r.key), &r.verified)?;
         }
+        for c in &tl.component {
+            let what = format!("component {}", c.key);
+            if !keys.insert(what.clone()) {
+                return err(format!("{what}: duplicate"));
+            }
+            check_version(&what, &c.fixed_in)?;
+            if let Some(v) = &c.affected_from {
+                check_version(&what, v)?;
+            }
+            check_date(&what, &c.verified)?;
+        }
+        for key in COMPONENT_KEYS {
+            if !tl.component.iter().any(|c| c.key == key) {
+                return err(format!("timeline.toml: no [[component]] entry {key}"));
+            }
+        }
         let all = [
             &tl.libc
                 .iter()
@@ -571,6 +613,10 @@ impl Kb {
                 .map(|l| (&l.source, &l.research))
                 .collect::<Vec<_>>()[..],
             &tl.runtime
+                .iter()
+                .map(|l| (&l.source, &l.research))
+                .collect::<Vec<_>>()[..],
+            &tl.component
                 .iter()
                 .map(|l| (&l.source, &l.research))
                 .collect::<Vec<_>>()[..],
@@ -602,6 +648,7 @@ impl Kb {
             kernel: tl.kernel,
             baselines: tl.baseline,
             runtimes: tl.runtime,
+            components: tl.component,
             version: tl.meta.version,
             sha256,
             source: source.to_owned(),
@@ -633,6 +680,10 @@ impl Kb {
 
     pub fn libc_fact(&self, family: LibcFamily) -> Option<&LibcFact> {
         self.libc.iter().find(|l| l.family == family)
+    }
+
+    pub fn component_fact(&self, key: &str) -> Option<&ComponentFact> {
+        self.components.iter().find(|c| c.key == key)
     }
 
     pub fn kernel_fact(&self, key: &str) -> Option<&KernelFactKb> {
@@ -689,6 +740,9 @@ impl Kb {
                 format!("{} ({})", r.runtime, r.checked),
             );
         }
+        for c in &self.components {
+            m.insert(format!("component:{}", c.key), c.note.clone());
+        }
         m
     }
 
@@ -719,6 +773,11 @@ impl Kb {
                 .iter()
                 .find(|r| r.key == name)
                 .map(KbEntry::Runtime),
+            "component" => self
+                .components
+                .iter()
+                .find(|c| c.key == name)
+                .map(KbEntry::Component),
             _ => None,
         }
     }
@@ -734,6 +793,7 @@ pub enum KbEntry<'a> {
     Kernel(&'a KernelFactKb),
     Baseline(&'a Baseline),
     Runtime(&'a RuntimeFact),
+    Component(&'a ComponentFact),
 }
 
 #[cfg(test)]
