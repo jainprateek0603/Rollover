@@ -2,8 +2,8 @@
 
 **Find 2036/2038 time bombs in firmware you cannot rebuild.**
 
-Rollover examines embedded-Linux firmware - root file systems and ELF binaries, later
-whole images - for code that will mishandle time when 32-bit counters roll over, without
+Rollover examines embedded-Linux firmware - whole images, root file systems and ELF
+binaries - for code that will mishandle time when 32-bit counters roll over, without
 needing source code:
 
 | Rollover | When (UTC) |
@@ -13,10 +13,12 @@ needing source code:
 | GPS week number (10-bit) rolls over | 2038-11-21 00:00:00 GPS time |
 | Unsigned 32-bit seconds overflow | 2106-02-07 06:28:15 |
 
-> **Status: v0.2 (milestone M2, linking and reports).** Scans a root file system directory
-> or a single ELF file: C library and ABI detection, per-object time ABI, the dynamic
-> linking graph with mixed-ABI findings, JSON, HTML and text output, suppressions.
-> Next: firmware images (v0.3), see [docs/PLAN.md](docs/PLAN.md).
+> **Status: v0.3 (milestone M3, firmware images).** Scans a firmware image (unpacked
+> with unblob in a bubblewrap sandbox), a root file system directory or a single ELF
+> file: C library and ABI detection, per-object time ABI, the dynamic linking graph with
+> mixed-ABI findings, kernel, file systems, time-zone data and known-bad component
+> versions; JSON, HTML, text and SARIF output, suppressions, and a diff of two reports.
+> Next: sandboxed dynamic confirmation (v0.4), see [docs/PLAN.md](docs/PLAN.md).
 > Progress: [docs/STATUS.md](docs/STATUS.md).
 
 ## Why
@@ -49,13 +51,18 @@ library and whether it has time64 entry points, the distribution and the kernel 
 them inside the root file system (`DT_RPATH`, `DT_RUNPATH`, `ld.so.conf`, musl's path
 file, default directories, `$ORIGIN`); imports are bound to the library that defines
 them, so a time64 program using a time32 library (or the reverse) is reported, and each
-program is judged against the C library it actually loads. File systems, time-zone data,
-NTP and GPS components (v0.3 and later) follow.
+program is judged against the C library it actually loads.
+
+For a firmware image, Rollover also reports what the extractor found (chunks, problems,
+root file systems), the kernel version from its banner and, where the kernel embeds its
+configuration, whether the legacy 32-bit time calls are built in; ext2/3/4 file systems
+with 128-byte inodes and XFS without `bigtime`; zoneinfo files that are TZif version 1
+only; and BusyBox `ntpd` before 1.37.0, gpsd 3.20-3.22 and mke2fs before 1.46.4.
 
 There is deliberately **no "safe" label**: the clean result is "no issue found", always
 listed with what could not be checked.
 
-Example (a small armhf root file system built from the test corpus; `sensord` is a
+Example (output of v0.2 on a small armhf root file system built from the test corpus; `sensord` is a
 time64 program that uses a time32 library through `DT_RUNPATH $ORIGIN`):
 
 ```
@@ -96,18 +103,21 @@ Highest risk: high
 Build with Rust 1.85 or later: `cargo build --release` gives `target/release/rollover`.
 
 ```
-rollover scan <PATH> [--format text|json|html]... [-o DIR] [--fail-on high|medium|low|never]
-                     [--jobs N] [--max-file-size SIZE] [--kb DIR] [--config FILE]
-                     [--reproducible]
+rollover scan <PATH> [--format text|json|html|sarif]... [-o DIR] [--fail-on high|medium|low|never]
+                     [--rootfs DIR] [--work-dir DIR] [--jobs N] [--max-file-size SIZE]
+                     [--kb DIR] [--config FILE] [--reproducible]
+rollover unpack <IMAGE> -o <DIR> [--format text|json] [--config FILE]
+rollover diff <OLD.json> <NEW.json> [--format text|json]
 rollover explain <RULE-ID>
 rollover rules [--format text|markdown|json]
 rollover schema
 rollover kb (list | show <KEY> | verify) [--kb DIR]
 ```
 
-`PATH` is a root file system directory or one ELF file. Without `-o` the report goes to
-standard output (text by default); with `-o DIR` each `--format` is written to
-`DIR/report.txt`, `DIR/report.json` or `DIR/report.html`. The JSON report
+`PATH` is a root file system directory, one ELF file, or a firmware image (any other
+file). Without `-o` the report goes to standard output (text by default); with `-o DIR`
+each `--format` is written to `DIR/report.txt`, `DIR/report.json`, `DIR/report.html` or
+`DIR/report.sarif` (SARIF 2.1.0 for code-scanning dashboards). The JSON report
 (`rollover.report/1`, schema in [schema/report.schema.json](schema/report.schema.json),
 also printed by `rollover schema`) is the canonical output; the HTML report is one
 self-contained file without JavaScript. With `--reproducible` two runs on the same input
@@ -115,7 +125,21 @@ give byte-identical reports. Exit status: 0 no unsuppressed finding at or above
 `--fail-on` (default `high`), 1 such findings exist, 2 usage or configuration error,
 3 the analysis could not run. Static analysis never executes anything from the input.
 
-`--config FILE` reads limits, report options and suppressions from a TOML file (see
+Firmware images need [bubblewrap](https://github.com/containers/bubblewrap) (user
+namespaces enabled), `prlimit` (util-linux) and [unblob](https://unblob.org) with its
+extractors (`unblob --show-external-dependencies`). unblob runs without network, with a
+minimal read-only view of the host, as uid 65534, inside a writable work directory with
+size, entry-count and time limits; Rollover refuses to unpack when the sandbox cannot be
+created. The largest root file system found is analysed; `--rootfs DIR` picks another
+(relative to the extraction directory, or to `PATH` for a directory input). The
+extraction goes to a private temporary directory that is removed afterwards, or to
+`--work-dir DIR`, which is kept. `rollover unpack` only unpacks and lists what it found.
+`rollover diff` compares two JSON reports, for example a firmware and its upgrade: C
+library, kernel and components, objects by time ABI, findings added and removed, and
+the objects whose time ABI changed.
+
+`--config FILE` reads limits, report options, `[unpack]` limits and tools, and
+suppressions from a TOML file (see
 [rollover.toml.example](rollover.toml.example)); command-line options win over it.
 A suppression names a rule, optionally a path glob, and a mandatory reason; suppressed
 findings stay in the reports, marked with the reason, and no longer count towards object
@@ -136,6 +160,8 @@ Markdown output.
 - Whether a uClibc-ng 1.0.46 or later library was built with `UCLIBC_USE_TIME64`
   (reported as unknown until v0.4/v0.5).
 - RTOS and bare-metal firmware, and GPS receiver firmware on separate chips.
+- Encrypted or vendor-specific images unblob cannot unpack (reported as unknown chunks
+  and extraction problems), and file-system images stored as files inside a root.
 - Whether an imported function is actually called.
 
 ## Roadmap

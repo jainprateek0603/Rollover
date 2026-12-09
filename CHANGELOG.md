@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.3.0 (milestone M3, firmware images)
+
+- Firmware images: `rollover scan IMAGE` unpacks any non-ELF file with unblob inside a
+  bubblewrap sandbox (new crate `rollover-sandbox`: user, PID, network, IPC, UTS and
+  cgroup namespaces, uid 65534, no capabilities, minimal read-only host view, read-only
+  sandbox root, one writable work directory, size-limited `/tmp`, cleared environment,
+  per-process rlimits via `prlimit`, and a watchdog for wall-clock time, output size and
+  entry count). Rollover refuses to unpack when the sandbox cannot be created.
+- New crate `rollover-unpack`: unblob invocation, chunk report parsing (chunks, unknown
+  stretches, problems), extraction status (`complete`, `partial`, `failed`, `limit`),
+  root-file-system discovery without following links, kernel banners and embedded
+  configurations outside the roots, superblocks at chunk offsets. Directories unblob
+  creates inside a root for files with appended data are moved aside before the
+  analysis.
+- New crate `rollover-image`: kernel version banner and compiler triplet, embedded
+  configuration (`IKCFG_ST`), ext2/3/4, XFS and SquashFS superblocks, TZif version,
+  BusyBox banner and applet table, gpsd and mke2fs version strings. New fuzz target
+  `image_facts`.
+- Rules RO-KRN-003, RO-FS-001..004, RO-TZ-001, RO-NTP-001, RO-GPS-002 (Medium
+  confidence: the gpsd version comes from a string); RO-KRN-001/002 also use kernel
+  banners whose word size is known. Component facts in `data/timeline.toml`
+  (`[[component]]`, KB 2026.12.2).
+- `--rootfs DIR` selects the root file system (inside a directory or an image),
+  `--work-dir DIR` keeps the extraction; `rollover unpack IMAGE -o DIR`;
+  `rollover diff OLD.json NEW.json`; `--format sarif` (SARIF 2.1.0); `[unpack]` section
+  in `rollover.toml`.
+- Report: `input.kind = image`, `input.rootfs`, `image` section, `system.components`,
+  `system.zoneinfo`, `file-system` and `component` evidence; text and HTML show them.
+- Fix: distribution baselines compare a release within its series (OpenWrt 21.02.7 is
+  21.02, so RO-BASE-001 now fires for it).
+- Corpus: `corpus/firmware.py` builds synthetic OpenWrt-like images (musl 1.1.24 vs
+  1.2.5, armv7) and `corpus/evaluate-firmware.py` checks the M3 criteria (upgrade pair,
+  four extraction bombs); new CI job `unpack`.
+
 ## 0.2.0 (milestone M2, linking and reports)
 
 - Linking model: each dynamic object is loaded in its own scope through the search rules

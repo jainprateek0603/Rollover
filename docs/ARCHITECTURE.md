@@ -1,9 +1,10 @@
 # Rollover architecture
 
-Status: v0.2 (milestone M2) implements sections 5-11 for root file system directories and
-single ELF files, including the linking model of 8.5, the HTML report and `rollover.toml`;
-the v2/v3 parts (images, dynamic confirmation, heuristics, SARIF, diff) are not built yet.
-Sections 8.9 and 8.10 list how v0.1 and v0.2 settle details this design leaves open.
+Status: v0.3 (milestone M3) implements sections 5-11 for root file system directories,
+single ELF files and firmware images (section 13: sandboxed unblob, root discovery,
+kernel, file systems, time-zone data, component versions), with SARIF output and
+`rollover diff`; dynamic confirmation (12) and heuristics (14) are not built yet.
+Sections 8.9, 8.10 and 13.1 list how v0.1-v0.3 settle details this design leaves open.
 Facts referenced here are verified in
 [RESEARCH.md](RESEARCH.md); the reasons behind major choices are in
 [IDEA-REVIEW.md](IDEA-REVIEW.md) and section 15.
@@ -119,12 +120,13 @@ rollover/
                       Go build info, Rust markers, strings of interest
     rollover-kb       knowledge-base loading and validation (TOML)
     rollover-analysis system model (libc, distro, kernel, linker, graph) + rule engine + rules
-    rollover-report   JSON, HTML (askama), text, SARIF (v2), diff (v2)
+    rollover-report   JSON, HTML (askama), text, SARIF, diff (v0.3)
     rollover-cli      the `rollover` binary (clap)
+    rollover-image    kernel banner/config, file-system superblocks, TZif, component
+                      versions (v0.3)
+    rollover-unpack   unblob adapter, chunk report, root-file-system discovery (v0.3)
+    rollover-sandbox  bubblewrap command builder, limits, watchdog (v0.3; seccomp in v2)
     -- v2 --
-    rollover-image    kernel banner/config, file-system superblocks, TZif
-    rollover-unpack   unblob adapter, root-file-system discovery
-    rollover-sandbox  bubblewrap command builder, seccomp profile, limits
     rollover-emu      qemu-user runner, time shim control, probes, strace parser, fake NTP
     -- v3 --
     rollover-heur     disassembly heuristics (capstone; C dependency isolated here)
@@ -136,9 +138,10 @@ rollover/
   schema/             report JSON schema (generated)
 ```
 
-Dependency rules: `model` depends on nothing internal; `fs`, `elf`, `kb` depend only on
-`model`; `analysis` depends on those; `report` depends on `model`; only `cli` wires
-everything. All crates use `#![forbid(unsafe_code)]`; system calls go through `rustix`.
+Dependency rules: `model` and `sandbox` depend on nothing internal; `fs`, `elf`, `kb`,
+`image` depend only on `model`; `analysis` depends on those; `unpack` depends on `model`,
+`image` and `sandbox`; `report` depends on `model`; only `cli` wires everything
+(`tools/check-deps.py` checks this in CI). All crates use `#![forbid(unsafe_code)]`; system calls go through `rustix`.
 Start with fewer crates if convenient, but keep these module boundaries.
 
 ## 7. Core data model (sketch)
@@ -390,7 +393,15 @@ overridden with `--kb DIR`. It has its own version; reports record KB version an
   findings by risk, components (with their resolved dependencies), blind spots. A
   snapshot test with hostile file names guards the escaping (THREAT-MODEL T6).
 - **Text**: summary for terminals and CI logs.
-- **SARIF 2.1** (v2) for code-scanning dashboards; **diff** (v2) for firmware upgrades.
+- **SARIF 2.1.0** (`--format sarif`, v0.3): the driver lists every rule; one result per
+  finding at the object path (`uriBaseId` `ROOTFS`), the extraction file (`EXTRACTION`)
+  or the input (`INPUT`); High -> `error`, Medium -> `warning`, Low/Info -> `note`;
+  suppressed findings carry an external suppression with the reason.
+- **diff** (`rollover diff OLD.json NEW.json [--format text|json]`, v0.3): compares two
+  JSON reports: C libraries, distribution, kernels, components, counts by time ABI and
+  status, findings per rule, findings added and removed (by rule and subject), objects
+  whose time ABI changed (matched by path relative to the root). JSON schema id
+  `rollover.diff/1`.
 - **Exit codes**: 0 nothing at or above `--fail-on` (default `high`); 1 findings at or above
   it; 2 usage or configuration error; 3 analysis could not run.
 
@@ -398,18 +409,24 @@ overridden with `--kb DIR`. It has its own version; reports record KB version an
 
 ```
 rollover scan <PATH> [--format text|json|html|sarif]... [-o DIR] [--fail-on high|medium|low|never]
-                     [--rootfs DIR]... [--jobs N] [--max-file-size SIZE] [--kb DIR]
-                     [--config rollover.toml] [--reproducible]
+                     [--rootfs DIR] [--work-dir DIR] [--jobs N] [--max-file-size SIZE]
+                     [--kb DIR] [--config rollover.toml] [--reproducible]
 rollover explain <RULE-ID>
 rollover rules [--format text|markdown|json]                          (v0.2)
 rollover schema                                                       (v0.2)
 rollover kb (list | show <KEY> | verify)
-rollover diff <OLD.json> <NEW.json>                                   (v2)
-rollover unpack <IMAGE> -o <DIR>                                      (v2, sandboxed)
+rollover diff <OLD.json> <NEW.json> [--format text|json]              (v0.3)
+rollover unpack <IMAGE> -o <DIR> [--format text|json] [--config FILE] (v0.3, sandboxed)
 rollover confirm <ROOTFS> --probe <epoch|clock|filetime|ntp|bin:PATH> [--at <RFC3339>]  (v2)
 ```
 
-`rollover.toml` holds limits, report options and suppressions
+`PATH` may be a directory, an ELF file or a firmware image (any other file). `--rootfs`
+names one root file system relative to the input directory or to the extraction
+directory of an image (one per run; the design's repeated `--rootfs` is not built:
+analyse further roots with further runs). `--work-dir` keeps the extraction.
+
+`rollover.toml` holds limits, report options, `[unpack]` options (tools, limits, depth)
+and suppressions
 (`rule`, path glob, mandatory `reason`); suppressed findings stay in the JSON with their
 reason and no longer count towards status, summary and exit code. The file is given with
 `--config` and never read from the scanned tree; unknown keys are errors
@@ -459,6 +476,67 @@ Results attach to the matching findings as `Dynamic` evidence.
    `bigtime`); TZif headers in each root.
 6. Each root file system is analysed as in v1; image-level findings are added.
 
+### 13.1 How v0.3 settles open details
+
+- **Sandbox** (`rollover-sandbox`, D7): `bwrap --unshare-user --unshare-ipc
+  --unshare-pid --unshare-net --unshare-uts --unshare-cgroup-try --uid 65534 --gid 65534
+  --cap-drop ALL --die-with-parent --new-session --clearenv`; read-only binds of `/usr`,
+  the `/bin`, `/sbin`, `/lib*` entries (recreated as symlinks where the host has
+  symlinks), `/etc/ld.so.cache`, `/etc/alternatives` and the tool's own installation
+  (a Python virtual environment is bound whole; an interpreter outside `/usr` too);
+  fresh `/proc` and `/dev`; `/tmp` a tmpfs with `--size`; the sandbox root remounted
+  read-only; the input image bound read-only at `/in/image`; the work directory bound
+  writable at `/out`. Inside, `prlimit` sets `RLIMIT_FSIZE`, `RLIMIT_NOFILE`,
+  `RLIMIT_CPU`, `RLIMIT_AS` and `RLIMIT_NPROC` (the kernel exempts root from the last
+  one). A watchdog outside polls every 100 ms: wall-clock time, total size and entry
+  count of the work directory; it kills bubblewrap when a limit is passed (the PID
+  namespace dies with it). Defaults: 600 s, 4 GiB, 200,000 entries, 1 GiB per file,
+  600 CPU s and 4 GiB address space per process, 1,024 open files, 256 processes,
+  512 MiB `/tmp`. `Sandbox::new` runs `true` in a sandbox first and fails if that does
+  not work; Rollover then refuses to unpack (exit status 3). No seccomp filter yet (M4).
+- **unblob** runs as `unblob --extract-dir /out/extract --depth 10 --process-num 1
+  --report /out/unblob-report.json --log /out/unblob.log /in/image`, its own Landlock
+  sandbox left on. The report (at most 256 MiB) gives chunks (`ChunkReport`:
+  `handler_name`, offsets, in the input or in an extracted file), unknown stretches and
+  problems (reports with a `severity`, `*Problem` reports, skipped extractions, also
+  nested in `extraction_reports`). Extraction status: `complete`, `partial` (unblob
+  finished and reported problems, e.g. an extractor killed by `SIGXFSZ` or a removed
+  symlink), `failed` or `limit`. Afterwards the owner gets read and search permission on
+  every extracted directory and read permission on every file (extractors keep the
+  image's modes).
+- **Root discovery**: breadth-first, real directories only (no symlink is followed),
+  at most 24 levels and 200,000 directories; a directory with three of `bin`, `sbin`,
+  `lib`, `usr`, `etc` and a loader (`ld-*`, `ld.so*`, `ld64.so*` in `lib`, `lib64`,
+  `lib32`, `usr/lib`, `usr/lib64`) or `bin/busybox`, or with `build.prop` and `bin` or
+  `lib` (Android); the search does not enter a root it found. The largest root (by
+  entry count) is analysed unless `--rootfs` names another. unblob also extracts files
+  inside the root that carry further chunks (an ELF file with appended data) into
+  `<file>_extract`; those directories are moved to `<work>/nested` before the analysis
+  and listed in `image.detached`.
+- **Kernel**: every regular file outside the roots (and the input) of at most 128 MiB,
+  2 GiB in total, is searched for `Linux version <digit>`; one entry per distinct
+  banner. `IKCFG_ST` gives the embedded configuration (gzip, at most 1 MiB decoded):
+  `CONFIG_64BIT` and `CONFIG_COMPAT_32BIT_TIME`. The word size comes from the
+  configuration, else from the compiler triplet in the banner (`arm-...-gcc` -> 32-bit);
+  a kernel of unknown word size is listed but not used by RO-KRN-001/002.
+- **File systems**: superblocks are read at every chunk start and every unknown stretch
+  start in the file that holds them, and at offset 0 of the input: ext2/3/4 (magic at
+  1024 + 0x38, inode size, features), XFS (`XFSB`, version, `bigtime` = bit 3 of
+  `sb_features_incompat` on version 5), SquashFS. JFFS2, FAT and exFAT are named from
+  the unblob handler only.
+- **Time zones**: TZif files under `usr/share/zoneinfo` of the analysed root (at most
+  5,000), counted by version.
+- **Components**: ELF objects named `busybox` (banner `BusyBox v<version> (`, applet
+  table entry `ntpd`), `gpsd` (the `3.x` string closest to `%s: %s (revision %s)`) and
+  `mke2fs`/`mkfs.ext*` (the `1.x.y` string closest to `mke2fs %s (%s)`), each within
+  4 KiB of its marker; facts and ranges in `data/timeline.toml` `[[component]]`.
+  Version strings alone give Medium confidence (T8), except BusyBox's banner.
+- **Report**: `input.kind = image`, `input.rootfs`, an `image` section (size, SHA-256,
+  extractor, extraction status and limits, chunks, unknown stretches, problems, root
+  candidates, detached directories, kernels, file systems), `system.components` and
+  `system.zoneinfo`. Paths in `image` are relative to the extraction directory; `image`
+  names the input itself.
+
 ## 14. Heuristics (v3)
 
 - Static binaries: libc fingerprints (glibc tunables strings, banners, musl/uClibc
@@ -497,7 +575,7 @@ Results attach to the matching findings as `Dynamic` evidence.
 | D4 | No "safe" verdict; risk x confidence x evidence | accepted | static analysis cannot prove absence |
 | D5 | Static analysis never executes code | accepted | safety; execution only via `confirm` in a sandbox |
 | D6 | unblob as an external, sandboxed process | accepted | best extraction coverage; its own sandbox limits writes only |
-| D7 | bubblewrap for the v2 sandbox | proposed | widely packaged, unprivileged; native namespaces later if needed |
+| D7 | bubblewrap for the sandbox | accepted (M3) | widely packaged, unprivileged, refuses cleanly where user namespaces are disabled; `prlimit` for rlimits because setting them in the child needs `unsafe` (`pre_exec`); native namespaces later if needed |
 | D8 | Host-side clock shim on dynamic qemu-user; full-system QEMU fallback | proposed | only workable way to shift `CLOCK_REALTIME`; gated by the M4 spike |
 | D9 | Capstone only in `rollover-heur` | proposed | keeps the C dependency out of v1 |
 | D10 | License MIT OR Apache-2.0 | accepted | Rust ecosystem convention; permissive |

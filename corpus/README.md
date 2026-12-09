@@ -15,6 +15,9 @@ built here is committed; `corpus/out/` and `corpus/toolchains/` are ignored by g
 | `expected.toml` | generated labels: `time_bits` (ground truth), `time_abi` (what a symbol-level classifier must say), `hazards` |
 | `verify.py` | independent readelf-based cross-check of built files against `expected.toml` |
 | `evaluate.py` | stages a root file system per toolchain (C library + probes), runs `rollover scan` and checks the M1 and M2 acceptance criteria (time ABI, libmix pairs, reproducible JSON, HTML); writes `out/evaluation.json` |
+| `firmware/` | sources of the stand-ins for BusyBox, gpsd and mke2fs in the synthetic images: they reproduce the version strings Rollover reads and nothing else |
+| `firmware.py` | builds two synthetic OpenWrt-like images (uImage with LZMA payload, SquashFS root, ext4 data partition) from the musl 1.1.24 and 1.2.5 armv7 toolchains into `out/firmware/` |
+| `evaluate-firmware.py` | M3 acceptance: the upgrade pair (synthetic, or real images with `--old`/`--new`) and four extraction bombs built at run time; writes `out/firmware/evaluation.json` |
 
 Python 3.12 or later, standard library only.
 
@@ -27,6 +30,19 @@ python3 corpus/build.py                            # every installed toolchain
 python3 corpus/verify.py
 cargo build --release && python3 corpus/evaluate.py
 ```
+
+M3 (firmware images; needs bubblewrap, unblob, mksquashfs, mkimage, xz, mkfs.ext4):
+
+```sh
+python3 corpus/fetch-toolchains.py bootlin-armv7-eabihf-musl bootlin-armv7-eabihf-musl-old
+python3 corpus/build.py bootlin-armv7-eabihf-musl bootlin-armv7-eabihf-musl-old
+python3 corpus/firmware.py
+cargo build --release && python3 corpus/evaluate-firmware.py
+# with real images: python3 corpus/evaluate-firmware.py --old OLD.bin --new NEW.bin
+```
+
+unblob needs `sasquatch` for SquashFS; `tools/sasquatch-compat.sh` stands in for it with
+the distribution's `unsquashfs` on test machines (standard little-endian SquashFS only).
 
 ## Adding a toolchain
 

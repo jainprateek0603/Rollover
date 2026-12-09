@@ -296,7 +296,12 @@ impl TempDir {
         for n in 0..1000u32 {
             let d = base.join(format!("rollover-{}-{n}", std::process::id()));
             match std::fs::create_dir(&d) {
-                Ok(()) => return Ok(TempDir(d)),
+                Ok(()) => {
+                    // Extracted firmware can hold secrets (THREAT-MODEL T13): owner only.
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700))?;
+                    return Ok(TempDir(d));
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
             }

@@ -169,7 +169,7 @@ Decided: licence MIT OR Apache-2.0 (D10); repository public.
 | Decision | Options | Needed by |
 |---|---|---|
 | Crate name | `rollover` was unregistered on crates.io on 2026-12-09; reserve when publishing (v0.1 is not published: `publish = false`) | first publication |
-| Sandbox dependency | bubblewrap (proposed) vs own namespace code | M3 |
+| Sandbox dependency | decided in M3: bubblewrap plus `prlimit` (ARCHITECTURE D7, 13.1) | - |
 | Platforms | Linux + macOS for static analysis: decided in M1; the code uses only Unix APIs (`std::os::unix`, `rustix`), CI tests Linux | - |
 
 ## Definition of done (every feature)

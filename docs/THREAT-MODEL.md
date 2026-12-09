@@ -35,14 +35,31 @@ author knows Rollover's source code.
 | T6 | File names with markup or control characters inject into HTML or terminals | B2 | Auto-escaping templates, no raw HTML from input, CSP `default-src 'none'`, no JavaScript; terminal output strips control characters | snapshot tests with hostile names |
 | T7 | Non-UTF-8 names break JSON or hide files | B2 | Paths kept as bytes; JSON carries lossy text plus base64 | tests |
 | T8 | Input forges results (e.g. fake version strings to look fixed) | B1 | Version strings are Medium/Low confidence unless backed by symbols; evidence shown verbatim so humans can judge; dynamic probes can contradict | rule tests |
-| T9 | Extraction bombs and extractor exploits (unblob calls many third-party tools) | B3 | unblob runs inside Rollover's sandbox: no network, read-only host, private writable directory with size quota, file-count and time limits, non-root | integration tests with bomb samples |
+| T9 | Extraction bombs and extractor exploits (unblob calls many third-party tools) | B3 | unblob runs inside Rollover's sandbox (v0.3, below): no network, minimal read-only host view, one writable work directory, uid 65534 without capabilities; a watchdog stops the sandbox at the wall-clock, output-size and entry-count limits, `RLIMIT_FSIZE` caps every file; Rollover refuses to unpack when the sandbox cannot be created; extracted symlinks are never followed (unblob also rewrites absolute links and removes escaping ones); the chunk report is read with a size cap | `crates/rollover-sandbox/tests` (network, host files, read-only binds, environment, wall clock kills every process, file and byte floods, per-file size, process limit); `crates/rollover-unpack/tests/unblob.rs` (malicious symlinks, 2 GiB gzip bomb, 20,200-entry SquashFS, nested gzip); `corpus/evaluate-firmware.py` (four bombs against the configured limits) |
 | T10 | Firmware code escapes during `confirm` (qemu-user forwards syscalls to the host kernel) | B3 | bubblewrap: new user/mount/PID/IPC/UTS/net namespaces, loopback only, throwaway rootfs copy, read-only host binaries, no home directory, scrubbed environment, seccomp deny-list (`ptrace`, `mount`, `bpf`, `kexec_*`, `keyctl`, `add_key`, `perf_event_open`, `userfaultfd`, ...), rlimits, timeouts, process-group kill. Refuse to run if the sandbox cannot be created. | escape test suite (attempts to read host files, open sockets, fork-bomb) |
 | T11 | Probe processes never terminate | B3 | wall-clock timeout per probe; results "inconclusive" | tests |
 | T12 | Dependency compromise in Rollover itself | build | `Cargo.lock` committed; `cargo deny` (licenses, advisories, sources) and `cargo audit` in CI; minimal dependencies; release artefacts with checksums and build provenance | CI |
-| T13 | Secrets from firmware leak through reports or logs | B2 | Reports contain only paths, symbols, versions and matched constants, never file contents; logs never print contents; no network, no telemetry | review, tests |
+| T13 | Secrets from firmware leak through reports or logs | B2 | Reports contain only paths, symbols, versions and matched constants, never file contents; logs never print contents; no network, no telemetry; the temporary extraction directory is created with mode 0700 and removed after the run (`--work-dir` keeps it where the analyst says) | review, tests |
 | T14 | The input supplies its own configuration (suppressions that hide findings) | B1 | `rollover.toml` is read only from `--config`, never from the scanned tree; suppressed findings stay in every report with their reason, and the report lists each suppression with its match count | CLI tests |
 
-## Sandbox specification (v2)
+## Sandbox for unpacking (v0.3, as built)
+
+| Setting | Value |
+|---|---|
+| Namespaces | user, mount, pid, ipc, uts, net (loopback only), cgroup where the kernel allows it |
+| Identity | uid and gid 65534 inside, every capability dropped, new session, `no_new_privs` (set by bubblewrap) |
+| Host view | read-only: `/usr`, `/bin`, `/sbin`, `/lib*` (symlinks recreated), `/etc/ld.so.cache`, `/etc/alternatives`, the unblob installation, the input image at `/in/image`; nothing else of `/etc`, no home directories; fresh `/proc`, minimal `/dev`; the sandbox root read-only |
+| Writable | the work directory (`/out`) and a private `/tmp` tmpfs (512 MiB) |
+| Limits per process | `RLIMIT_FSIZE` 1 GiB, `RLIMIT_CPU` 600 s, `RLIMIT_AS` 4 GiB, `RLIMIT_NOFILE` 1,024, `RLIMIT_NPROC` 256 (not applied by the kernel when Rollover runs as root) |
+| Limits per run | wall clock 600 s, output 4 GiB, 200,000 entries; polled every 100 ms, so a fast writer can overshoot by one interval's output |
+| Environment | cleared; `PATH`, `HOME=/tmp`, `TMPDIR=/tmp`, `LANG=C.UTF-8`, `TZ=UTC` |
+| Not yet | seccomp filter (with the execution sandbox in M4) |
+
+All limits are set in `[unpack]` of `rollover.toml`. The process running Rollover owns
+the extracted files; as root, the sandbox user maps to root outside, which is why the
+host view is kept minimal rather than relying on file permissions.
+
+## Sandbox specification (v2, for `confirm`)
 
 | Setting | Value |
 |---|---|

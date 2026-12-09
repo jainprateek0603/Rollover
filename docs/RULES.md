@@ -90,6 +90,14 @@ Remediation: recreate ext4 with 256-byte inodes (or `tune2fs -I 256` offline, af
 backup); `xfs_admin -O bigtime=1` (xfsprogs >= 5.11, unmounted); regenerate zoneinfo with a
 current `zic`; glibc >= 2.40 or a wtmp replacement.
 
+As built in v0.3 (ARCHITECTURE.md 13.1): RO-FS-001..003 come from superblocks Rollover
+parses at chunk offsets of a firmware image (SquashFS, ext2/3/4, XFS) or from the
+extractor's handler name (JFFS2, FAT); one finding per file system. RO-FS-004 reads the
+mke2fs version from its strings (Medium). RO-TZ-001 counts TZif files under
+`usr/share/zoneinfo` of the analysed root. RO-KRN-003 needs the kernel's embedded
+configuration (`CONFIG_IKCONFIG`) to say `# CONFIG_COMPAT_32BIT_TIME is not set`, and at
+least one time32 or mixed object in the analysed root.
+
 ## NTP and GPS (RO-NTP, RO-GPS)
 
 | ID | Trigger | Risk | Conf. | Date | Ver |
@@ -101,6 +109,11 @@ current `zic`; glibc >= 2.40 or a wtmp replacement.
 
 Remediation: BusyBox >= 1.37.0 or backport commit `85acf71d`; gpsd >= 3.23.1; ask the
 receiver vendor for the week-number pivot date.
+
+As built in v0.3: RO-NTP-001 and RO-GPS-002 are reported on the BusyBox or gpsd object.
+BusyBox's version comes from its banner and the ntpd applet from its applet table;
+gpsd's version from the `3.x` string next to its `-V` format, hence Medium confidence.
+Version ranges are `[[component]]` entries of `data/timeline.toml`.
 
 ## Dynamic confirmation (RO-DYN)
 

@@ -257,6 +257,25 @@ libraries, linking, kernel, file systems and runtimes. Session at FOSDEM 2026:
 - Absolute symlinks are rewritten relative to the extraction directory; links that would
   escape, empty links and loops are removed and reported as `MaliciousSymlinkRemoved`
   (`python/unblob/extractor.py`).
+- Checked with unblob 26.11.26 (PyPI) for M3: the report is a list of task results
+  (`task.path`, `reports`); typed by `__typename__`. `ChunkReport` (with `handler_name`,
+  `start_offset`, `end_offset`) nests its extractor's reports in `extraction_reports`;
+  `UnknownChunkReport` marks unidentified stretches; problems are the subclasses of
+  `ErrorReport` (with `severity`: `ExtractCommandFailedReport`, `ExtractorTimedOut`,
+  `MaliciousSymlinkRemoved`, ...), `ExtractionProblem` subclasses and
+  `ExtractionSkippedReport` (`python/unblob/report.py`). Files below the extraction
+  directory get a `StatReport` and a `HashReport` each, so the report grows with the
+  extracted tree.
+- Filesystem handler names include `extfs`, `fat`, `jffs2_old`, `jffs2_new`,
+  `squashfs_v1` ... `squashfs_v4_le`, `squashfs_v4_be`, `ubi`, `ubifs`, `yaffs`; there is
+  no XFS and no exFAT handler. SquashFS is extracted with `sasquatch` (a patched
+  unsquashfs; `unblob --show-external-dependencies` lists every external tool).
+- Python ignores `SIGXFSZ` (`signal.getsignal(signal.SIGXFSZ)` is `SIG_IGN`), so a
+  handler that decompresses in Python gets `EFBIG` at `RLIMIT_FSIZE`; external
+  extractors are killed by the signal, and unblob reports the command as failed with
+  exit code -25 and carries on (observed with the gzip handler, which calls `7z`).
+- unblob carves ELF files that carry appended data and extracts the parts into
+  `<file>_extract` next to the file, also inside an extracted root file system.
 
 ## 12. Open research items
 1. musl and uClibc-ng version strings in static binaries (in `libc.so`: answered in
