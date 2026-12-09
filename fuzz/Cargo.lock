@@ -188,7 +188,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rollover-elf"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "goblin",
  "rollover-model",
@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "rollover-fs"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rollover-model",
  "rustix",
@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "rollover-model"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "serde",
 ]
