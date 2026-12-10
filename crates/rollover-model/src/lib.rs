@@ -275,7 +275,26 @@ pub struct ElfFacts {
     /// `.comment` entries (compiler identification).
     pub comment: Vec<String>,
     pub modinfo_vermagic: Option<String>,
+    /// Interfaces from DWARF debug information, when the file has it (v0.5).
+    pub dwarf: Option<DwarfSummary>,
     pub warnings: Vec<String>,
+}
+
+/// One external function described by DWARF and the time types its interface carries.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct DwarfFunction {
+    pub name: String,
+    /// Time types reachable from its parameters or return type (`time_t`,
+    /// `struct timespec`, ...); empty when none.
+    pub time_types: Vec<String>,
+}
+
+/// External functions from `.debug_info` (RO-LIB-002 assist).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DwarfSummary {
+    pub functions: Vec<DwarfFunction>,
+    /// A limit stopped the reader; functions may be missing.
+    pub truncated: bool,
 }
 
 // ---------------------------------------------------------------------------------------

@@ -22,6 +22,9 @@ they are present. Sections:
      object as a negative.
   E. NTP and GPS (RO-NTP-002, RO-GPS-001): real Ubuntu armhf clients with the outcome
      expected from their source (corpus/fetch-timeclients.py).
+  G. DWARF assist for RO-LIB-002: library pairs built with debug information
+     (corpus/heur/build.py): libmix (struct timespec in the interface) must give
+     RO-LIB-002 with Medium confidence, libplain (no time type) RO-LIB-002 with risk Info.
   F. exploratory, no labels: RO-HEU-004 and RO-NTP-002 hits in a host directory
      (--host-dir, default /usr/bin) for a manual false-positive review.
 
@@ -214,6 +217,8 @@ def main():
         items = json.loads(hman.read_text())
         rep = by_path(scan(args.rollover, matrix.OUT / "heur"))
         for it in items:
+            if "truncates" not in it:
+                continue
             o = rep.get(it["path"])
             hit = o is not None and "RO-HEU-004" in rules(o)
             trunc[("tp" if hit else "fn") if it["truncates"] else ("fp" if hit else "tn")] += 1
@@ -223,6 +228,23 @@ def main():
          "precision": ratio(trunc["tp"], trunc["tp"] + trunc["fp"]),
          "recall": ratio(trunc["tp"], trunc["tp"] + trunc["fn"]),
          "tier1_negatives": dict(trunc_neg)}
+
+    # ---- G: DWARF assist ----------------------------------------------------------------
+    g_res = Counter()
+    if hman.exists() and (matrix.OUT / "heur" / "libdbg").exists():
+        rep = by_path(scan(args.rollover, matrix.OUT / "heur"))
+        for it in json.loads(hman.read_text()):
+            if "time_interface" not in it:
+                continue
+            o = rep.get(it["path"])
+            lib002 = [f for f in (o or {}).get("findings", []) if f["rule"] == "RO-LIB-002"]
+            if it["time_interface"]:
+                ok = any(f["confidence"] == "medium" and f["risk"] == "medium" for f in lib002)
+            else:
+                ok = bool(lib002) and all(f["risk"] == "info" for f in lib002)
+            g_res["ok" if ok else "wrong"] += 1
+            if not ok:
+                failures["G-dwarf-assist"].append(f"heur/{it['path']}: {[(f['risk'], f['confidence']) for f in lib002]}")
 
     # ---- E: NTP and GPS clients --------------------------------------------------------
     e_res = {}
@@ -263,6 +285,7 @@ def main():
         "C_uclibc": uclibc,
         "D_truncation": d,
         "E_ntp_gps": e_res,
+        "G_dwarf_assist": dict(g_res),
         "F_exploratory": f_res,
         "failures": {k: v for k, v in sorted(failures.items())},
     }
@@ -293,6 +316,7 @@ def main():
           f"Tier 1 negatives {dict(trunc_neg)}")
     for k, v in e_res.items():
         print(f"E. {k}: {v['rules']} {'ok' if v['ok'] else 'FAIL'}")
+    print(f"G. DWARF assist on library pairs: {dict(g_res)}")
     if f_res:
         print(f"F. {f_res['directory']}: {f_res['objects']} objects; RO-HEU-004 {len(f_res['RO-HEU-004'])}, "
               f"RO-NTP-002 {len(f_res['RO-NTP-002'])}, RO-GPS-001 {len(f_res['RO-GPS-001'])}")

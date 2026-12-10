@@ -74,6 +74,42 @@ pub fn needles(kb: &Kb) -> Needles {
     Needles::new(kb.all_symbol_names(), prefixes)
 }
 
+/// DWARF assist for RO-LIB-002 (v0.5): when the library describes the bound functions,
+/// time types in their interface raise the confidence to Medium; an interface without
+/// any (every bound function described, none with a time type) lowers the risk to Info.
+fn dwarf_assist(
+    f: &mut Finding,
+    dwarf: Option<&rollover_model::DwarfSummary>,
+    syms: &BTreeSet<ByteStr>,
+) {
+    let Some(d) = dwarf else { return };
+    let mut described = 0usize;
+    let mut with_time = Vec::new();
+    for s in syms {
+        let name = String::from_utf8_lossy(s.as_bytes());
+        if let Some(func) = d.functions.iter().find(|x| x.name == name) {
+            described += 1;
+            if !func.time_types.is_empty() {
+                with_time.push(format!("{}({})", func.name, func.time_types.join(", ")));
+            }
+        }
+    }
+    if !with_time.is_empty() {
+        f.confidence = Some(rollover_model::Confidence::Medium);
+        f.evidence.push(Evidence::Note {
+            text: format!(
+                "DWARF of the library: time types cross the interface: {}",
+                with_time.join("; ")
+            ),
+        });
+    } else if described == syms.len() && !d.truncated {
+        f.risk = Risk::Info;
+        f.evidence.push(Evidence::Note {
+            text: "DWARF of the library: none of the bound functions passes a time type".into(),
+        });
+    }
+}
+
 /// Scans a directory (root file system) or a single file.
 pub fn scan(path: &Path, kb: &Kb, opts: &ScanOptions) -> std::io::Result<Report> {
     use std::os::unix::ffi::OsStrExt;
@@ -228,7 +264,7 @@ pub fn scan_target(
                 (a, b),
                 (TimeAbi::Time64, TimeAbi::Time32) | (TimeAbi::Time32, TimeAbi::Time64)
             ) {
-                graph_findings[i].push(finding(
+                let mut f = finding(
                     "RO-LIB-002",
                     vec![
                         Evidence::Dependency {
@@ -244,7 +280,9 @@ pub fn scan_target(
                             ),
                         },
                     ],
-                ));
+                );
+                dwarf_assist(&mut f, inv.objects[p].facts.dwarf.as_ref(), syms);
+                graph_findings[i].push(f);
             }
         }
         let mut seen = BTreeSet::new();

@@ -11,6 +11,7 @@
 //! problems that do not prevent reading the rest become warnings in the facts.
 #![forbid(unsafe_code)]
 
+pub mod dwarf;
 pub mod dynamic;
 pub mod gobuild;
 pub mod read;
@@ -285,6 +286,21 @@ pub fn parse(data: &[u8], opts: &Options) -> Result<ElfFacts, ElfError> {
         })
         .or_else(|| rust_marker(&dynamic, &hits).then_some(Runtime::Rust));
 
+    // DWARF interfaces (RO-LIB-002 assist); compressed debug sections are not read.
+    let dwarf = if sections
+        .iter()
+        .any(|s| s.name == b".debug_info" && s.flags & 0x800 == 0)
+    {
+        dwarf::summary(ctx.le, |name| {
+            sections
+                .iter()
+                .find(|s| s.name == name.as_bytes() && s.flags & 0x800 == 0)
+                .and_then(|s| data.get(s.offset..s.offset.checked_add(s.size)?))
+        })
+    } else {
+        None
+    };
+
     Ok(ElfFacts {
         class: if ctx.is64 {
             ElfClass::Elf64
@@ -310,6 +326,7 @@ pub fn parse(data: &[u8], opts: &Options) -> Result<ElfFacts, ElfError> {
         strings: hits,
         comment,
         modinfo_vermagic,
+        dwarf,
         warnings,
     })
 }

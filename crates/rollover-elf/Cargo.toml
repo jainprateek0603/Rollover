@@ -14,3 +14,4 @@ workspace = true
 [dependencies]
 rollover-model.workspace = true
 goblin.workspace = true
+gimli.workspace = true
