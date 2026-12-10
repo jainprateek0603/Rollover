@@ -4,6 +4,9 @@
  * Run under qemu-<arch> with the host-side shim (shim/rollover-timeshim.c) and a
  * virtual time; corpus/spike/run.py compares the values with the virtual clock.
  *
+ * Never run it with --set outside a sandbox without capabilities: as root and without
+ * the shim it sets the host clock.
+ *
  * Raw system calls go through syscall(2) so that the QEMU path does not depend on
  * which entry point the C library prefers.
  */
@@ -20,6 +23,10 @@
 #include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/timex.h>
+#include <sys/wait.h>
+#ifndef ADJ_SETOFFSET
+#define ADJ_SETOFFSET 0x0100
+#endif
 #include <time.h>
 #include <unistd.h>
 #ifdef __linux__
@@ -30,21 +37,76 @@ struct ts32 { int32_t s, ns; };
 struct ts64 { int64_t s; int64_t ns; };
 struct tv32 { int32_t s, us; };
 
-static volatile sig_atomic_t alarmed;
-static void on_alarm(int sig) { (void)sig; alarmed = 1; }
-
-static void guard(int secs)
+/* Absolute deadline one second in the guest's past: a wait on it expires at once
+ * when the deadline is read on the guest's clock, and blocks when it reaches the host
+ * kernel unshifted (host time is years earlier). Each wait runs in a child process
+ * that the parent kills after 3 s; C libraries retry some waits after signals. */
+static struct timespec past_deadline(void)
 {
-    struct sigaction sa;
-    memset(&sa, 0, sizeof sa);
-    sa.sa_handler = on_alarm; /* no SA_RESTART: blocked calls return EINTR */
-    sigaction(SIGALRM, &sa, NULL);
-    alarmed = 0;
-    alarm(secs);
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    now.tv_sec -= 1;
+    return now;
 }
 
-int main(void)
+static void wait_nanosleep(void)
 {
+    struct timespec dl = past_deadline();
+    clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, &dl, NULL);
+}
+
+static void wait_sem(void)
+{
+    struct timespec dl = past_deadline();
+    sem_t sem;
+    sem_init(&sem, 0, 0);
+    sem_timedwait(&sem, &dl);
+}
+
+static void wait_cond(void)
+{
+    struct timespec dl = past_deadline();
+    pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+    pthread_cond_t c = PTHREAD_COND_INITIALIZER;
+    pthread_mutex_lock(&m);
+    pthread_cond_timedwait(&c, &m, &dl);
+}
+
+static void wait_timerfd(void)
+{
+    struct itimerspec its;
+    uint64_t n;
+    int tfd = timerfd_create(CLOCK_REALTIME, 0);
+    memset(&its, 0, sizeof its);
+    its.it_value = past_deadline();
+    timerfd_settime(tfd, TFD_TIMER_ABSTIME, &its, NULL);
+    (void)read(tfd, &n, sizeof n);
+}
+
+static void run_wait(const char *name, void (*fn)(void))
+{
+    pid_t pid = fork();
+    if (pid == 0) {
+        fn();
+        _exit(0);
+    }
+    for (int i = 0; i < 30; i++) {
+        struct timespec tick = {0, 100000000};
+        int st;
+        if (waitpid(pid, &st, WNOHANG) == pid) {
+            printf("%s expired\n", name);
+            return;
+        }
+        nanosleep(&tick, NULL);
+    }
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+    printf("%s blocked\n", name);
+}
+
+int main(int argc, char **argv)
+{
+    setvbuf(stdout, NULL, _IOLBF, 0);
     printf("sizeof_time_t %d\n", (int)sizeof(time_t));
 
     /* libc entry points (vDSO or system call, as the C library chooses) */
@@ -116,52 +178,15 @@ int main(void)
         unlink(f);
     }
 
-    /* absolute deadlines one second in the guest's past: they must expire at once
-     * when the deadline is read on the guest's clock */
-    {
-        struct timespec now, dl;
-        clock_gettime(CLOCK_REALTIME, &now);
-        dl = now;
-        dl.tv_sec -= 1;
-        guard(3);
-        int r = clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, &dl, NULL);
-        alarm(0);
-        printf("abs_clock_nanosleep %s r=%d\n", alarmed ? "blocked" : "expired", r);
+    run_wait("abs_clock_nanosleep", wait_nanosleep);
+    run_wait("abs_sem_timedwait", wait_sem);
+    run_wait("abs_cond_timedwait", wait_cond);
+    run_wait("abs_timerfd", wait_timerfd);
 
-        sem_t sem;
-        sem_init(&sem, 0, 0);
-        guard(3);
-        r = sem_timedwait(&sem, &dl);
-        int e = errno;
-        alarm(0);
-        printf("abs_sem_timedwait %s r=%d errno=%d\n",
-               alarmed ? "blocked" : "expired", r, r ? e : 0);
-
-        pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
-        pthread_cond_t c = PTHREAD_COND_INITIALIZER;
-        pthread_mutex_lock(&m);
-        guard(3);
-        r = pthread_cond_timedwait(&c, &m, &dl);
-        alarm(0);
-        pthread_mutex_unlock(&m);
-        printf("abs_cond_timedwait %s r=%d\n", alarmed ? "blocked" : "expired", r);
-
-        int tfd = timerfd_create(CLOCK_REALTIME, 0);
-        struct itimerspec its;
-        memset(&its, 0, sizeof its);
-        its.it_value = dl;
-        r = timerfd_settime(tfd, TFD_TIMER_ABSTIME, &its, NULL);
-        uint64_t n = 0;
-        guard(3);
-        ssize_t got = read(tfd, &n, sizeof n);
-        alarm(0);
-        printf("abs_timerfd %s r=%d got=%d\n", alarmed ? "blocked" : "expired", r,
-               (int)got);
-        close(tfd);
-    }
-
-    /* setting the clock: the shim turns this into a change of the offset */
-    {
+    /* setting the clock: the shim turns this into a change of the offset. Only with
+     * --set, which run.py passes inside a sandbox without capabilities: run as root
+     * without the shim, these calls set the host's clock. */
+    if (argc > 1 && strcmp(argv[1], "--set") == 0) {
         struct timeval tv = {(time_t)2000000000, 0};
         int r = settimeofday(&tv, NULL);
         printf("set_settimeofday r=%d errno=%d\n", r, r ? errno : 0);
