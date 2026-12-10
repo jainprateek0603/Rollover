@@ -136,6 +136,37 @@ jobs:
       - name: M3 acceptance criteria (upgrade pair, extraction bombs)
         run: python3 corpus/evaluate-firmware.py
 
+  confirm:
+    # docs/PLAN.md M4: the execution sandbox and its escape suite, the qemu-user spike
+    # (docs/SPIKE-QEMU-TIME.md) and the probe outcomes per C library / _TIME_BITS on arm,
+    # i386 and mips plus real BusyBox binaries (corpus/evaluate-dynamic.py). The tests
+    # fail instead of skipping when bubblewrap or qemu-user is missing.
+    runs-on: ubuntu-24.04
+    env:
+      ROLLOVER_REQUIRE_SANDBOX: "1"
+      BOOTLIN: bootlin-armv7-eabihf-glibc bootlin-armv7-eabihf-musl bootlin-armv7-eabihf-musl-old bootlin-armv7-eabihf-uclibc bootlin-x86-i686-musl bootlin-mips32el-uclibc bootlin-mips32el-uclibc-old bootlin-mips32-glibc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Allow unprivileged user namespaces (Ubuntu 24.04 restricts them)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install bubblewrap, dynamically linked qemu-user and pinned toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap qemu-user
+          sudo $(python3 corpus/fetch-toolchains.py --apt)
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --locked -p rollover-sandbox -p rollover-emu -p rollover-cli
+      - run: python3 corpus/fetch-toolchains.py $BOOTLIN
+      - run: python3 corpus/fetch-busybox.py
+      - run: cargo build --release --locked -p rollover-cli
+      - name: M4 acceptance (probe outcomes per C library and time_t width)
+        run: python3 corpus/evaluate-dynamic.py
+      - name: Spike measurement (guest time paths reached by the shim)
+        run: python3 corpus/spike/run.py
+
   kb-reproducible:
     # The committed knowledge base must match what tools/kbgen.py writes at the pinned
     # upstream tags; this also catches hand edits to data/time-symbols.toml.
@@ -180,6 +211,6 @@ jobs:
       - name: Run each target for 60 s
         working-directory: fuzz
         run: |
-          for t in elf_facts dynamic_segment saferoot_resolver loader_config image_facts; do
+          for t in elf_facts dynamic_segment saferoot_resolver loader_config image_facts confirm_logs; do
             cargo fuzz run -O "$t" -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10
           done

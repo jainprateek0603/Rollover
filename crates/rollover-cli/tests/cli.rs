@@ -608,3 +608,73 @@ fn image_scan_end_to_end() {
         "--work-dir keeps the extraction"
     );
 }
+
+#[test]
+fn confirm_refuses_without_a_sandbox_and_checks_usage() {
+    let t = Tree::new("confirmnosandbox");
+    t.put(b"root/bin/x", b"x")
+        .put(b"cfg.toml", b"[unpack]\nbwrap = \"/nonexistent/bwrap\"\n");
+    let root = t.0.join("root");
+    let cfg = t.0.join("cfg.toml");
+    let o = rollover(&[
+        "confirm",
+        root.to_str().unwrap(),
+        "--probe",
+        "epoch",
+        "--config",
+        cfg.to_str().unwrap(),
+    ]);
+    assert_eq!(o.status.code(), Some(3));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.contains("sandbox unavailable") && err.contains("refusing to execute"),
+        "{err}"
+    );
+    // Usage errors.
+    let o = rollover(&["confirm", root.to_str().unwrap(), "--probe", "nope"]);
+    assert_eq!(o.status.code(), Some(2));
+    let o = rollover(&[
+        "confirm",
+        root.to_str().unwrap(),
+        "--probe",
+        "clock",
+        "--at",
+        "tomorrow",
+    ]);
+    assert_eq!(o.status.code(), Some(2));
+    let o = rollover(&[
+        "scan",
+        root.to_str().unwrap(),
+        "--evidence",
+        "/nonexistent.json",
+    ]);
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn evidence_from_confirm_becomes_a_dynamic_finding() {
+    let root = sample("evidence");
+    let ev = root.0.join("evidence.json");
+    std::fs::write(
+        &ev,
+        r#"{"schema":"rollover.confirm/1","tool_version":"0.4.0","rootfs":{"text":"r"},
+            "qemu_version":null,"probes":[{"probe":"epoch","rule":"RO-DYN-001",
+            "program":{"text":"/bin/busybox"},"argv0":"date","qemu":"qemu-arm",
+            "outcome":"fail","expected":"2038","observed":"exit 1: date: invalid date",
+            "detail":"d","runs":[]}]}"#,
+    )
+    .unwrap();
+    let (json, _) = scan_json(&root.0, &["--evidence", ev.to_str().unwrap()]);
+    let v: Value = serde_json::from_slice(&json).unwrap();
+    let rules: Vec<&str> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["rule"].as_str().unwrap())
+        .collect();
+    assert!(rules.contains(&"RO-DYN-001"), "{rules:?}");
+    assert_eq!(v["dynamic"].as_array().unwrap().len(), 1);
+    // The report with dynamic evidence still matches the committed schema.
+    let schema = committed_schema();
+    validate(&schema, &schema, &v, "$").unwrap();
+}
