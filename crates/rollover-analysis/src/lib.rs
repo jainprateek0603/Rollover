@@ -28,6 +28,7 @@ use rollover_model::{
     SystemInfo, TOOL_VERSION, TimeAbi, TimeMode, ToolInfo,
 };
 
+pub mod dynamic;
 pub use catalogue::{RULES, rule_info};
 
 use classify::finding;
@@ -43,6 +44,8 @@ pub struct ScanOptions {
     pub reproducible: bool,
     /// Suppressions from the configuration file.
     pub suppressions: Vec<config::Suppression>,
+    /// Dynamic probe results to merge (`rollover scan --evidence`, v0.4).
+    pub dynamic: Vec<rollover_model::ProbeResult>,
 }
 
 impl Default for ScanOptions {
@@ -52,6 +55,7 @@ impl Default for ScanOptions {
             walk: WalkLimits::default(),
             reproducible: false,
             suppressions: Vec::new(),
+            dynamic: Vec::new(),
         }
     }
 }
@@ -524,6 +528,8 @@ pub fn scan_target(
     }
     findings.push(finding("RO-META-002", meta002));
 
+    let dynamic = opts.dynamic.clone();
+    dynamic::apply(&dynamic, &mut objects, &mut findings);
     let suppressions = config::apply(&opts.suppressions, &mut objects, &mut findings);
     for o in &mut objects {
         o.status = classify::status(&o.findings, o.time_abi);
@@ -553,6 +559,7 @@ pub fn scan_target(
         objects,
         issues: inv.issues,
         suppressions,
+        dynamic,
         statistics: inv.stats,
     })
 }
