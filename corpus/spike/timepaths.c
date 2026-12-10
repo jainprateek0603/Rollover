@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <semaphore.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -25,13 +26,19 @@
 #ifdef __linux__
 #include <sys/timerfd.h>
 #endif
+#ifndef ADJ_SETOFFSET
+#define ADJ_SETOFFSET 0x0100 /* missing from uClibc-ng's <sys/timex.h> */
+#endif
 
 struct ts32 { int32_t s, ns; };
 struct ts64 { int64_t s; int64_t ns; };
 struct tv32 { int32_t s, us; };
 
 static volatile sig_atomic_t alarmed;
-static void on_alarm(int sig) { (void)sig; alarmed = 1; }
+static sigjmp_buf escape;
+/* Some waits restart after a signal (pthread_cond_timedwait treats EINTR as a
+ * spurious wake-up), so the guard leaves the blocked call with siglongjmp. */
+static void on_alarm(int sig) { (void)sig; alarmed = 1; siglongjmp(escape, 1); }
 
 static void guard(int secs)
 {
@@ -123,16 +130,22 @@ int main(void)
         clock_gettime(CLOCK_REALTIME, &now);
         dl = now;
         dl.tv_sec -= 1;
+        volatile int r = -1;
         guard(3);
-        int r = clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, &dl, NULL);
+        if (!sigsetjmp(escape, 1))
+            r = clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, &dl, NULL);
         alarm(0);
         printf("abs_clock_nanosleep %s r=%d\n", alarmed ? "blocked" : "expired", r);
 
         sem_t sem;
         sem_init(&sem, 0, 0);
+        int e = 0;
+        r = -1;
         guard(3);
-        r = sem_timedwait(&sem, &dl);
-        int e = errno;
+        if (!sigsetjmp(escape, 1)) {
+            r = sem_timedwait(&sem, &dl);
+            e = errno;
+        }
         alarm(0);
         printf("abs_sem_timedwait %s r=%d errno=%d\n",
                alarmed ? "blocked" : "expired", r, r ? e : 0);
@@ -140,10 +153,13 @@ int main(void)
         pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
         pthread_cond_t c = PTHREAD_COND_INITIALIZER;
         pthread_mutex_lock(&m);
+        r = -1;
         guard(3);
-        r = pthread_cond_timedwait(&c, &m, &dl);
+        if (!sigsetjmp(escape, 1))
+            r = pthread_cond_timedwait(&c, &m, &dl);
         alarm(0);
-        pthread_mutex_unlock(&m);
+        if (!alarmed)
+            pthread_mutex_unlock(&m);
         printf("abs_cond_timedwait %s r=%d\n", alarmed ? "blocked" : "expired", r);
 
         int tfd = timerfd_create(CLOCK_REALTIME, 0);
@@ -152,8 +168,10 @@ int main(void)
         its.it_value = dl;
         r = timerfd_settime(tfd, TFD_TIMER_ABSTIME, &its, NULL);
         uint64_t n = 0;
+        volatile ssize_t got = -1;
         guard(3);
-        ssize_t got = read(tfd, &n, sizeof n);
+        if (!sigsetjmp(escape, 1))
+            got = read(tfd, &n, sizeof n);
         alarm(0);
         printf("abs_timerfd %s r=%d got=%d\n", alarmed ? "blocked" : "expired", r,
                (int)got);

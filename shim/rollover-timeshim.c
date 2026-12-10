@@ -165,7 +165,9 @@ static void log_line(const char *fmt, ...)
                 fd = high;
             }
             log_fd = fd;
-            (void)write(log_fd, buf, (size_t)n);
+            if (write(log_fd, buf, (size_t)n) < 0) {
+                /* nothing more can be done */
+            }
         }
     }
     errno = saved;
@@ -273,7 +275,8 @@ int clock_gettime(clockid_t c, struct timespec *ts)
     if (!real_clock_gettime)
         resolve();
     r = real_clock_gettime(c, ts);
-    if (r == 0 && ts && shifted(c)) {
+    /* r == 0 implies a valid ts (the kernel fails with EFAULT otherwise) */
+    if (r == 0 && shifted(c)) {
         shift_ts(ts, get_offset());
         log_read("clock_gettime", c, (int64_t)ts->tv_sec);
     }
@@ -285,8 +288,9 @@ int gettimeofday(struct timeval *tv, void *tz)
     int r;
     if (!real_gettimeofday)
         resolve();
+    struct timeval *volatile out = tv; /* may be NULL; glibc marks it nonnull */
     r = real_gettimeofday(tv, tz);
-    if (r == 0 && tv) {
+    if (r == 0 && out) {
         struct timespec ts = { tv->tv_sec, tv->tv_usec * 1000 };
         shift_ts(&ts, get_offset());
         tv->tv_sec = ts.tv_sec;
@@ -321,7 +325,8 @@ int clock_settime(clockid_t c, const struct timespec *ts)
     if (!real_clock_settime)
         resolve();
     if (c == CLOCK_REALTIME) {
-        if (!ts || ts->tv_nsec < 0 || ts->tv_nsec >= NSEC) {
+        const struct timespec *volatile in = ts; /* may be NULL despite nonnull */
+        if (!in || in->tv_nsec < 0 || in->tv_nsec >= NSEC) {
             errno = EINVAL;
             return -1;
         }
