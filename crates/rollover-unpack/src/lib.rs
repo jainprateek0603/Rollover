@@ -291,6 +291,7 @@ pub fn unpack(
         stderr: None,
         seccomp: false,
         drop_root: false,
+        chdir: None,
     };
 
     // Version (also checks that unblob starts inside the sandbox).

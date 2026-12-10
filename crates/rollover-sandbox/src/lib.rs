@@ -127,6 +127,8 @@ pub struct Job {
     /// When Rollover runs as root, start bubblewrap as uid/gid 65534 (via `setpriv`).
     /// The output directory must then be writable by that user.
     pub drop_root: bool,
+    /// Working directory inside the sandbox (default `/tmp`).
+    pub chdir: Option<PathBuf>,
 }
 
 impl Job {
@@ -144,6 +146,7 @@ impl Job {
             stderr: None,
             seccomp: false,
             drop_root: false,
+            chdir: None,
         }
     }
 }
@@ -400,7 +403,9 @@ impl Sandbox {
         for (k, v) in &job.env {
             c.arg("--setenv").arg(k).arg(v);
         }
-        c.args(["--chdir", "/tmp", "--"]);
+        c.arg("--chdir")
+            .arg(job.chdir.as_deref().unwrap_or(Path::new("/tmp")))
+            .arg("--");
         c.arg(&self.prlimit)
             .arg(format!("--fsize={}", limits.file_size))
             .arg(format!("--nofile={}", limits.open_files))

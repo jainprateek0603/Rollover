@@ -60,6 +60,7 @@ fn sh(dir: &Dir, script: &str) -> Job {
         stderr: None,
         seccomp: false,
         drop_root: false,
+        chdir: None,
     }
 }
 
