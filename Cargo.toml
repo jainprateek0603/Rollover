@@ -22,6 +22,7 @@ rollover-report = { path = "crates/rollover-report" }
 rollover-sandbox = { path = "crates/rollover-sandbox" }
 rollover-image = { path = "crates/rollover-image" }
 rollover-unpack = { path = "crates/rollover-unpack" }
+rollover-emu = { path = "crates/rollover-emu" }
 askama = { version = "0.14", default-features = false, features = ["derive", "std"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 clap = { version = "4", default-features = false, features = ["std", "help", "usage", "error-context", "derive"] }

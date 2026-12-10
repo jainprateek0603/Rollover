@@ -18,10 +18,11 @@ ALLOWED = {
     "rollover-report": {"rollover-model"},
     "rollover-sandbox": set(),
     "rollover-unpack": {"rollover-model", "rollover-image", "rollover-sandbox"},
+    "rollover-emu": {"rollover-model", "rollover-sandbox"},
     "rollover-cli": {
         "rollover-model", "rollover-fs", "rollover-elf", "rollover-kb",
         "rollover-analysis", "rollover-report", "rollover-image", "rollover-sandbox",
-        "rollover-unpack",
+        "rollover-unpack", "rollover-emu",
     },
 }
 

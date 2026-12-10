@@ -387,6 +387,7 @@ dependencies = [
  "rayon",
  "rollover-analysis",
  "rollover-elf",
+ "rollover-emu",
  "rollover-fs",
  "rollover-kb",
  "rollover-model",
@@ -402,6 +403,14 @@ version = "0.3.0"
 dependencies = [
  "goblin",
  "rollover-model",
+]
+
+[[package]]
+name = "rollover-emu"
+version = "0.3.0"
+dependencies = [
+ "rollover-model",
+ "rollover-sandbox",
 ]
 
 [[package]]
