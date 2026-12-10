@@ -26,15 +26,22 @@
 //! can overshoot them by what it writes in one interval; `RLIMIT_FSIZE` bounds every single
 //! file. The kernel exempts the root user from `RLIMIT_NPROC`; since the sandbox user maps
 //! to the user running Rollover, the process limit only applies when Rollover does not run
-//! as root (the PID namespace and the wall-clock kill still contain a fork flood). A
-//! system-call filter (seccomp) is part of the M4 execution sandbox, not of this
-//! one.
+//! as root (the PID namespace and the wall-clock kill still contain a fork flood).
+//!
+//! Jobs that execute untrusted code (`rollover confirm`, docs/THREAT-MODEL.md T10) also
+//! set [`Job::seccomp`] (the deny-list of [`seccomp`]) and [`Job::drop_root`]: when
+//! Rollover runs as root, bubblewrap is then started through `setpriv` as uid and gid
+//! 65534 outside as well, so that `RLIMIT_NPROC` applies and the sandbox user owns
+//! nothing of root's.
 #![forbid(unsafe_code)]
+
+pub mod seccomp;
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::File;
 use std::io;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -109,8 +116,41 @@ pub struct Job {
     pub path_prepend: Vec<PathBuf>,
     /// Extra environment variables (the environment is otherwise cleared).
     pub env: Vec<(String, String)>,
-    /// Host file that receives the command's standard output and error.
+    /// Host file that receives the command's standard output (and standard error unless
+    /// [`Job::stderr`] is set).
     pub log: PathBuf,
+    /// Host file for standard error, separate from [`Job::log`].
+    pub stderr: Option<PathBuf>,
+    /// Install the system-call deny-list ([`seccomp`]); the run fails when the host
+    /// architecture has none.
+    pub seccomp: bool,
+    /// When Rollover runs as root, start bubblewrap as uid/gid 65534 (via `setpriv`).
+    /// The output directory must then be writable by that user.
+    pub drop_root: bool,
+}
+
+impl Job {
+    /// A job with default options: no separate standard error, no seccomp filter, no
+    /// change of the outside user.
+    pub fn new(program: impl Into<OsString>, output: Bind, log: PathBuf) -> Self {
+        Self {
+            program: program.into(),
+            args: Vec::new(),
+            read_only: Vec::new(),
+            output,
+            path_prepend: Vec::new(),
+            env: Vec::new(),
+            log,
+            stderr: None,
+            seccomp: false,
+            drop_root: false,
+        }
+    }
+}
+
+/// True when this process runs with effective uid 0.
+pub fn running_as_root() -> bool {
+    rustix::process::geteuid().is_root()
 }
 
 /// Which limit stopped a run.
@@ -230,6 +270,8 @@ fn system_binds() -> Vec<String> {
 pub struct Sandbox {
     bwrap: PathBuf,
     prlimit: PathBuf,
+    /// `setpriv` (util-linux), used by [`Job::drop_root`] jobs when running as root.
+    setpriv: Option<PathBuf>,
 }
 
 impl Sandbox {
@@ -252,6 +294,7 @@ impl Sandbox {
         let sb = Self {
             bwrap: b,
             prlimit: p,
+            setpriv: find_executable(OsStr::new("setpriv")),
         };
         sb.probe()?;
         Ok(sb)
@@ -259,18 +302,14 @@ impl Sandbox {
 
     fn probe(&self) -> Result<(), SandboxError> {
         let dir = probe_dir()?;
-        let job = Job {
-            program: "true".into(),
-            args: Vec::new(),
-            read_only: Vec::new(),
-            output: Bind {
+        let job = Job::new(
+            "true",
+            Bind {
                 host: dir.clone(),
                 inside: "/out".into(),
             },
-            path_prepend: Vec::new(),
-            env: Vec::new(),
-            log: dir.join("log"),
-        };
+            dir.join("log"),
+        );
         let limits = Limits {
             wall_time: Duration::from_secs(30),
             ..Limits::default()
@@ -293,8 +332,23 @@ impl Sandbox {
 
     /// The bubblewrap command line for a job (without spawning it).
     pub fn command(&self, job: &Job, limits: &Limits) -> Command {
-        let mut c = Command::new(&self.bwrap);
+        self.command_with(job, limits, None)
+    }
+
+    fn command_with(&self, job: &Job, limits: &Limits, seccomp_fd: Option<i32>) -> Command {
         let id = SANDBOX_ID.to_string();
+        let mut c = match (&self.setpriv, job.drop_root && running_as_root()) {
+            (Some(sp), true) => {
+                let mut c = Command::new(sp);
+                c.args(["--reuid", &id, "--regid", &id, "--clear-groups", "--"])
+                    .arg(&self.bwrap);
+                c
+            }
+            _ => Command::new(&self.bwrap),
+        };
+        if let Some(fd) = seccomp_fd {
+            c.arg("--seccomp").arg(fd.to_string());
+        }
         c.args([
             "--unshare-user",
             "--unshare-ipc",
@@ -368,14 +422,39 @@ impl Sandbox {
                 job.output.host.display()
             )));
         }
+        if job.drop_root && running_as_root() && self.setpriv.is_none() {
+            return Err(SandboxError::Missing(
+                "setpriv not found; install util-linux".into(),
+            ));
+        }
+        // The filter travels to bubblewrap as an inherited, read-only descriptor of an
+        // unlinked file.
+        let filter = if job.seccomp {
+            let bytes = seccomp::filter().ok_or_else(|| {
+                SandboxError::Unavailable(format!(
+                    "no system-call filter for this host architecture ({})",
+                    std::env::consts::ARCH
+                ))
+            })?;
+            Some(inheritable_file(&bytes)?)
+        } else {
+            None
+        };
+        let fd = filter.as_ref().map(|f| f.as_raw_fd());
         // prlimit must be reachable inside: it lives under the bound system directories.
         let log = File::create(&job.log)?;
-        let mut cmd = self.command(job, limits);
+        let mut cmd = self.command_with(job, limits, fd);
+        let err = match &job.stderr {
+            Some(p) => Stdio::from(File::create(p)?),
+            None => Stdio::from(log.try_clone()?),
+        };
         cmd.stdin(Stdio::null())
-            .stdout(Stdio::from(log.try_clone()?))
-            .stderr(Stdio::from(log));
+            .stdout(Stdio::from(log))
+            .stderr(err);
         let start = Instant::now();
-        let mut child = cmd.spawn()?;
+        let spawned = cmd.spawn();
+        drop(filter);
+        let mut child = spawned?;
         let mut limit = None;
         let status = loop {
             if let Some(s) = child.try_wait()? {
@@ -415,6 +494,24 @@ impl Sandbox {
 fn kill(child: &mut Child) {
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Writes `bytes` to an unlinked temporary file and returns it opened read-only at
+/// offset 0, without close-on-exec, so that a spawned bubblewrap inherits it.
+fn inheritable_file(bytes: &[u8]) -> io::Result<File> {
+    use std::io::Write;
+    let dir = probe_dir()?;
+    let path = dir.join("seccomp.bpf");
+    let result = (|| {
+        let mut w = File::create(&path)?;
+        w.write_all(bytes)?;
+        drop(w);
+        File::open(&path)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    let f = result?;
+    rustix::io::fcntl_setfd(&f, rustix::io::FdFlags::empty())?;
+    Ok(f)
 }
 
 fn probe_dir() -> io::Result<PathBuf> {

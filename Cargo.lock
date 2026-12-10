@@ -454,6 +454,9 @@ dependencies = [
 [[package]]
 name = "rollover-sandbox"
 version = "0.3.0"
+dependencies = [
+ "rustix",
+]
 
 [[package]]
 name = "rollover-unpack"

@@ -57,6 +57,9 @@ fn sh(dir: &Dir, script: &str) -> Job {
         path_prepend: Vec::new(),
         env: Vec::new(),
         log: dir.0.join("log"),
+        stderr: None,
+        seccomp: false,
+        drop_root: false,
     }
 }
 
@@ -297,4 +300,71 @@ fn process_limit_stops_a_fork_flood() {
     assert!(r.limit.is_none(), "{}", log(&d));
     let started = std::fs::read_dir(d.out()).unwrap().count();
     assert!(started < 64, "{started} children started");
+}
+
+fn exec_job(d: &Dir, script: &str) -> Job {
+    let mut job = sh(d, script);
+    job.seccomp = true;
+    job.drop_root = true;
+    // With drop_root the output directory must be writable by the sandbox user.
+    let _ = std::os::unix::fs::chown(&job.output.host, Some(65534), Some(65534));
+    job
+}
+
+#[test]
+fn seccomp_denies_tracing_namespaces_and_clock_setting() {
+    let Some(sb) = sandbox() else { return };
+    let d = Dir::new("seccomp");
+    // Each command must fail; `ok` marks those that unexpectedly succeed.
+    let script = "true && echo allowed; \
+        (unshare --user true 2>/dev/null && echo unshare-ok) || echo unshare-denied; \
+        (strace -o /dev/null true 2>/dev/null && echo ptrace-ok) || echo ptrace-denied; \
+        (date -s @2000000000 >/dev/null 2>&1 && echo settime-ok) || echo settime-denied";
+    // Control run without the filter: what the same commands do in the plain sandbox.
+    let control = sb.run(&sh(&d, script), &quick()).unwrap();
+    assert!(control.success(), "{}", log(&d));
+    let plain = log(&d);
+    let r = sb.run(&exec_job(&d, script), &quick()).unwrap();
+    let out = log(&d);
+    eprintln!("without filter: {plain}\nwith filter: {out}");
+    // The filter must deny what works without it.
+    for (ok, denied) in [
+        ("unshare-ok", "unshare-denied"),
+        ("ptrace-ok", "ptrace-denied"),
+    ] {
+        if plain.contains(ok) {
+            assert!(out.contains(denied), "{denied}: {out}");
+        }
+    }
+    assert!(r.success(), "{out}");
+    assert!(out.contains("allowed"), "{out}");
+    for word in ["unshare-denied", "settime-denied"] {
+        assert!(out.contains(word), "{word}: {out}");
+    }
+    // strace is not installed everywhere; when it is, ptrace must be denied.
+    if Path::new("/usr/bin/strace").exists() {
+        assert!(out.contains("ptrace-denied"), "{out}");
+    }
+}
+
+#[test]
+fn drop_root_applies_the_process_limit_even_for_root() {
+    let Some(sb) = sandbox() else { return };
+    let d = Dir::new("dropnproc");
+    let limits = Limits {
+        processes: 64,
+        ..quick()
+    };
+    let r = sb
+        .run(
+            &exec_job(
+                &d,
+                "i=0; while [ $i -lt 200 ]; do (: > /out/p$i; sleep 3) & i=$((i+1)); done; wait",
+            ),
+            &limits,
+        )
+        .unwrap();
+    assert!(r.limit.is_none(), "{}", log(&d));
+    let started = std::fs::read_dir(d.out()).unwrap().count();
+    assert!(started < 64, "{started} processes started, limit 64");
 }

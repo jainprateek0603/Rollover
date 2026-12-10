@@ -288,6 +288,9 @@ pub fn unpack(
         path_prepend: bin_dir.iter().cloned().collect(),
         env: Vec::new(),
         log: work.join(log),
+        stderr: None,
+        seccomp: false,
+        drop_root: false,
     };
 
     // Version (also checks that unblob starts inside the sandbox).
