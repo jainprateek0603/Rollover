@@ -458,8 +458,12 @@ pub enum TimeAbi {
 )]
 #[serde(rename_all = "kebab-case")]
 pub enum UnknownReason {
-    /// Statically linked, no recognised runtime (v1 has no static heuristics).
+    /// Statically linked, no recognised runtime, and no heuristic evidence (heuristics
+    /// off, or the C library of the binary was not recognised).
     StaticNoImports,
+    /// Statically linked: the heuristics recognised the C library but found nothing that
+    /// decides the width of `time_t` (for example a stripped glibc >= 2.31 binary).
+    StaticUndecided,
     /// uClibc-ng >= 1.0.46: the `UCLIBC_USE_TIME64` state of the library is not known.
     UclibcTime64State,
     /// The C library this object uses could not be identified.
@@ -1143,6 +1147,9 @@ pub struct ObjectReport {
     pub runtime: Option<Runtime>,
     pub status: Status,
     pub findings: Vec<Finding>,
+    /// Facts from the heuristic stage (v0.5) when it found anything.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heuristics: Option<HeurFacts>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }

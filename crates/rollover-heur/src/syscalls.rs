@@ -2,9 +2,7 @@
 //! by their encoding, decode a short window before each, and track the constant loaded
 //! into the number register.
 
-use std::collections::BTreeMap;
-
-use crate::decode::{Tracker, decode, engine};
+use crate::decode::{Engines, Tracker, decode};
 use crate::image::{Arch, Image, Mapping};
 
 /// At most this many call sites are examined per object.
@@ -261,19 +259,13 @@ pub fn scan(img: &Image<'_>) -> (Vec<Site>, bool) {
     let cands = candidates(img);
     let truncated = cands.len() >= MAX_SITES;
     let reg = number_reg(img.arch);
-    let mut engines: BTreeMap<bool, capstone::Capstone> = BTreeMap::new();
+    let mut engines = Engines::new(img.arch, img.little);
     let mut out = Vec::new();
     let mut helpers: Vec<(u64, String)> = Vec::new();
     for (addr, _len, thumb) in cands {
-        if let std::collections::btree_map::Entry::Vacant(e) = engines.entry(thumb) {
-            match engine(img.arch, img.little, thumb) {
-                Some(cs) => {
-                    e.insert(cs);
-                }
-                None => continue,
-            }
-        }
-        let cs = &engines[&thumb];
+        let Some(cs) = engines.get(thumb) else {
+            continue;
+        };
         // A Thumb candidate must decode as `svc #0` in Thumb state.
         if thumb {
             let Some(b) = img.bytes_at(addr, 2) else {
@@ -322,16 +314,11 @@ pub fn scan(img: &Image<'_>) -> (Vec<Site>, bool) {
             if out.len() >= MAX_SITES {
                 break;
             }
-            if !engines.contains_key(&thumb) {
-                match engine(img.arch, img.little, thumb) {
-                    Some(cs) => {
-                        engines.insert(thumb, cs);
-                    }
-                    None => continue,
-                }
-            }
+            let Some(cs) = engines.get(thumb) else {
+                continue;
+            };
             let mut t = Tracker::default();
-            let number = window(img, &engines[&thumb], call, thumb).and_then(|ins| {
+            let number = window(img, cs, call, thumb).and_then(|ins| {
                 for i in &ins {
                     t.step(img, i, thumb);
                 }

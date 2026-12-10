@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 
 use rollover_kb::{Abi, Kb, Version};
 use rollover_model::{
-    ByteStr, Category, Confidence, ElfClass, ElfFacts, ElfKind, Evidence, Finding, LibcFamily,
-    Linkage, Risk, Runtime, Status, TimeAbi, TimeMode, UnknownReason,
+    ByteStr, Category, Confidence, ElfClass, ElfFacts, ElfKind, Evidence, Finding, HeurFacts,
+    LibcFamily, Linkage, Risk, Runtime, Status, SyscallAbi, TimeAbi, TimeMode, UnknownReason,
 };
 
 use crate::catalogue::rule_info;
@@ -128,6 +128,186 @@ fn failure_mode_for(
     format!("{base}{note}")
 }
 
+/// System calls that read, set or wait on time (futex is left out: C libraries use it
+/// without a timeout everywhere).
+fn decisive_syscall(name: &str) -> bool {
+    name != "futex" && name != "futex_time64"
+}
+
+/// Evidence lines for the heuristic facts of a static binary.
+pub fn heur_evidence(h: &HeurFacts) -> Vec<Evidence> {
+    let mut ev = Vec::new();
+    if let Some(fam) = h.libc {
+        ev.push(Evidence::Note {
+            text: format!(
+                "C library {} recognised by marker strings: {}",
+                fam.name(),
+                h.libc_markers.join(", ")
+            ),
+        });
+    }
+    let list = |abi: SyscallAbi| -> Vec<String> {
+        h.syscalls
+            .iter()
+            .filter(|s| s.abi == abi)
+            .map(|s| format!("{} ({}) x{}", s.name, s.number, s.count))
+            .collect()
+    };
+    let (t32, t64) = (list(SyscallAbi::Time32), list(SyscallAbi::Time64));
+    if h.syscall_sites > 0 {
+        ev.push(Evidence::Note {
+            text: format!(
+                "syscall scan: {} sites, {} with unknown number; 32-bit time calls: {}; time64 calls: {}",
+                h.syscall_sites,
+                h.syscall_unresolved,
+                if t32.is_empty() { "none".into() } else { t32.join(", ") },
+                if t64.is_empty() { "none".into() } else { t64.join(", ") },
+            ),
+        });
+    }
+    if h.symbol_table {
+        ev.push(Evidence::Note {
+            text: format!(
+                "symbol table: direct calls to legacy functions: {}; to time64 functions: {}{}",
+                if h.legacy_calls.is_empty() {
+                    "none".into()
+                } else {
+                    h.legacy_calls.join(", ")
+                },
+                if h.time64_calls.is_empty() {
+                    "none".into()
+                } else {
+                    h.time64_calls.join(", ")
+                },
+                if h.legacy_library_calls.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "; legacy functions called from C++ library code: {}",
+                        h.legacy_library_calls.join(", ")
+                    )
+                }
+            ),
+        });
+    }
+    ev
+}
+
+/// Time ABI of a static binary from heuristic facts (docs/ARCHITECTURE.md 14).
+fn classify_static(
+    h: &HeurFacts,
+    abi: &Abi,
+    abi_ev: Evidence,
+    kb: &Kb,
+    findings: &mut Vec<Finding>,
+) -> (TimeAbi, Option<UnknownReason>, Option<LibcFamily>) {
+    let fam = h.libc;
+    let mode = if abi.always64 {
+        TimeMode::Always64
+    } else {
+        match fam {
+            Some(f) => abi.mode(f),
+            None => {
+                return (TimeAbi::Unknown, Some(UnknownReason::StaticNoImports), None);
+            }
+        }
+    };
+    let mut ev = vec![abi_ev];
+    ev.extend(heur_evidence(h));
+    let t64 = h.syscalls.iter().any(|s| s.abi == SyscallAbi::Time64);
+    let t32 = h
+        .syscalls
+        .iter()
+        .any(|s| s.abi == SyscallAbi::Time32 && decisive_syscall(&s.name));
+    // Legacy calls of categories that decide (interval and usage functions such as
+    // setitimer are called from inside glibc as well).
+    let decisive = |names: &[String]| -> Vec<String> {
+        names
+            .iter()
+            .filter(|n| {
+                kb.glibc.legacy(n.as_bytes()).is_some_and(|e| {
+                    !matches!(
+                        e.category,
+                        Category::Interval
+                            | Category::Usage
+                            | Category::IpcMetadata
+                            | Category::AbiOnly
+                    )
+                })
+            })
+            .cloned()
+            .collect()
+    };
+    let likely32 = |ev: Vec<Evidence>, findings: &mut Vec<Finding>| {
+        findings.push(finding("RO-HEU-001", ev));
+        (TimeAbi::Time32, None, fam)
+    };
+    let info = |ta: TimeAbi, ev: Vec<Evidence>, findings: &mut Vec<Finding>| {
+        findings.push(finding("RO-HEU-002", ev));
+        (ta, None, fam)
+    };
+    match mode {
+        TimeMode::Always64 | TimeMode::Single64 => info(TimeAbi::Time64, ev, findings),
+        TimeMode::Always32 => likely32(ev, findings),
+        TimeMode::Dual => {
+            if h.symbol_table {
+                let legacy = decisive(&h.legacy_calls);
+                let library = decisive(&h.legacy_library_calls);
+                if !legacy.is_empty() {
+                    likely32(ev, findings)
+                } else if !library.is_empty() {
+                    findings.push(finding("RO-HEU-003", ev));
+                    (TimeAbi::Mixed, None, fam)
+                } else if !h.time64_calls.is_empty() || t64 {
+                    info(TimeAbi::Time64, ev, findings)
+                } else {
+                    info(TimeAbi::NoneObserved, ev, findings)
+                }
+            } else if !t64 && t32 {
+                // glibc 2.31 and later call the time64 system calls internally; a C
+                // library without them is older and has only 32-bit time_t.
+                ev.push(Evidence::Note {
+                    text: "no time64 system call anywhere: glibc older than 2.31".into(),
+                });
+                likely32(ev, findings)
+            } else {
+                (TimeAbi::Unknown, Some(UnknownReason::StaticUndecided), fam)
+            }
+        }
+        TimeMode::Redirect => {
+            if t64 {
+                info(TimeAbi::Time64, ev, findings)
+            } else if t32 {
+                // musl 1.2 tries the time64 call first wherever it uses a 32-bit one.
+                ev.push(Evidence::Note {
+                    text: "32-bit time system calls without time64 ones: musl older than 1.2.0"
+                        .into(),
+                });
+                likely32(ev, findings)
+            } else {
+                (TimeAbi::Unknown, Some(UnknownReason::StaticUndecided), fam)
+            }
+        }
+        TimeMode::Switch => {
+            let mut notes = Vec::new();
+            let state = crate::system::uclibc_switch(h, &mut notes);
+            ev.extend(notes.into_iter().map(|text| Evidence::Note { text }));
+            match state {
+                Some((true, _)) => info(TimeAbi::Time64, ev, findings),
+                Some((false, _)) => likely32(ev, findings),
+                None => (
+                    TimeAbi::Unknown,
+                    Some(UnknownReason::UclibcTime64State),
+                    fam,
+                ),
+            }
+        }
+        TimeMode::None | TimeMode::Unknown => {
+            (TimeAbi::Unknown, Some(UnknownReason::UnknownAbi), fam)
+        }
+    }
+}
+
 /// Classifies one object and evaluates the object rules.
 ///
 /// `elsewhere[i]` is true when import `i` binds to a library outside the C library
@@ -140,6 +320,7 @@ pub fn classify(
     instance: Option<&Instance>,
     elsewhere: &[bool],
     kb: &Kb,
+    heur: Option<&HeurFacts>,
 ) -> Classified {
     let mut findings = Vec::new();
     let done = |time_abi, reason, findings: Vec<Finding>| {
@@ -223,12 +404,25 @@ pub fn classify(
     }
 
     if matches!(f.linkage, Linkage::Static | Linkage::StaticPie) {
-        findings.push(finding("RO-ABI-011", vec![abi_ev]));
-        return done(
-            TimeAbi::Unknown,
-            Some(UnknownReason::StaticNoImports),
+        let (time_abi, reason, family) = match heur {
+            Some(h) => classify_static(h, abi, abi_ev.clone(), kb, &mut findings),
+            None => (TimeAbi::Unknown, Some(UnknownReason::StaticNoImports), None),
+        };
+        if time_abi == TimeAbi::Unknown {
+            let mut ev = vec![abi_ev];
+            if let Some(h) = heur {
+                ev.extend(heur_evidence(h));
+            }
+            findings.push(finding("RO-ABI-011", ev));
+        }
+        let status = status(&findings, time_abi);
+        return Classified {
+            family,
+            time_abi,
+            reason,
             findings,
-        );
+            status,
+        };
     }
 
     let Some(fam) = family else {

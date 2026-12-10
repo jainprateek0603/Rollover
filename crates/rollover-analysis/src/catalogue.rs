@@ -208,16 +208,88 @@ pub const RULES: &[RuleInfo] = &[
     with(
         rule(
             "RO-ABI-011",
-            "Static binary: not analysable yet",
+            "Static binary: not analysable",
             R::Info,
             None,
             None,
-            "Statically linked binary with no recognised language runtime; static-binary heuristics arrive in v0.5.",
+            "Statically linked binary with no recognised language runtime, and the heuristics (v0.5) found no decisive evidence or did not run (--no-heuristics).",
             "v0.1",
         ),
         None,
         None,
+        Some(
+            "Stripped static glibc >= 2.31 binaries contain both the 32-bit and the time64 code paths; only a symbol table (or rollover confirm) tells which one the program calls. Static uClibc-ng binaries carry no version, so the UCLIBC_USE_TIME64 state stays unknown unless time64 system calls are present.",
+        ),
+    ),
+    with(
+        rule(
+            "RO-HEU-001",
+            "Static binary likely uses 32-bit time_t (heuristic)",
+            R::High,
+            Some(C::Medium),
+            Some(D::Unix2038),
+            "Static binary on a 32-bit ABI where the heuristics decide time32: the program calls legacy glibc time functions (symbol table), or the C library makes 32-bit time system calls and no time64 ones (musl < 1.2.0, glibc < 2.31), or Bionic.",
+            "v0.5",
+        ),
+        Some(
+            "The program reads, sets or waits on time through 32-bit time_t; after 2038-01-19 calls fail with EOVERFLOW (newer C libraries) or return wrapped 1901 values.",
+        ),
+        Some(REBUILD),
+        Some(
+            "Heuristic: dead code that calls a legacy function counts; system-call numbers loaded far from the call instruction or through tables are not seen. Measured on the corpus (docs/STATUS.md, corpus/evaluate-heuristics.py).",
+        ),
+    ),
+    with(
+        rule(
+            "RO-HEU-002",
+            "Static binary: time ABI from heuristics",
+            R::Info,
+            Some(C::Low),
+            None,
+            "Static binary whose time ABI the heuristics decided as time64 or none-observed (time64 system calls or time64 function calls, or an ABI with only 64-bit time_t); lists the evidence.",
+            "v0.5",
+        ),
         None,
+        None,
+        Some(
+            "A static binary may contain time32 code the scan did not see (numbers loaded through tables, custom system-call wrappers, 32-bit time fields in program data).",
+        ),
+    ),
+    with(
+        rule(
+            "RO-HEU-003",
+            "Static binary: C++ library code uses 32-bit time_t",
+            R::Medium,
+            Some(C::Medium),
+            Some(D::Unix2038),
+            "Static glibc binary whose own code uses the time64 functions while C++ standard library code linked into it (for example std::chrono::system_clock::now) calls legacy 32-bit ones.",
+            "v0.5",
+        ),
+        Some(
+            "The C++ library part reads the clock through 32-bit time_t: std::chrono clocks fail or wrap after 2038-01-19 although the program was built with 64-bit time_t.",
+        ),
+        Some(
+            "Link against a libstdc++ built with -D_TIME_BITS=64 (or GCC >= 14 configured for time64), or link it dynamically against a fixed library.",
+        ),
+        Some("Needs a symbol table; mangled names identify the library code."),
+    ),
+    with(
+        rule(
+            "RO-HEU-004",
+            "64-bit time value truncated to 32 bits (heuristic)",
+            R::Medium,
+            Some(C::Low),
+            Some(D::Unix2038),
+            "x86-64 or AArch64 code whose first use of the 64-bit result of time() or mktime() is a 32-bit store, a 32-bit register copy or a sign extension of the low half.",
+            "v0.5",
+        ),
+        Some(
+            "The program keeps the time in a 32-bit field: after 2038-01-19 the stored value wraps to 1901 even though the C library and the ABI have 64-bit time_t.",
+        ),
+        Some("Store time values in time_t or int64_t fields."),
+        Some(
+            "Low confidence: a narrowing may be harmless (only the low bits used, for example as a seed); results of clock_gettime() and gettimeofday() are read from memory and are not followed.",
+        ),
     ),
     with(
         rule(
@@ -283,6 +355,26 @@ pub const RULES: &[RuleInfo] = &[
         Some("Fix the library first (see its findings)."),
         Some(
             "Whether the object reaches the library's time code is not analysed; only direct dependencies are reported.",
+        ),
+    ),
+    with(
+        rule(
+            "RO-LIB-004",
+            "uClibc-ng with 64-bit time_t calls 32-bit kernel interfaces",
+            R::High,
+            Some(C::Low),
+            Some(D::AlreadyNow),
+            "uClibc-ng library whose difftime converts a 64-bit time_t (UCLIBC_USE_TIME64=y) but which makes no time64 system call and calls the legacy clock_gettime (built against kernel headers older than 5.1; heuristic).",
+            "v0.5",
+        ),
+        Some(
+            "clock_gettime passes a 16-byte struct timespec to the legacy system call, which fills 8 bytes: tv_sec carries the nanoseconds in its upper half, so times are wrong already now (measured under qemu-user in M4, docs/RESEARCH.md 2.3).",
+        ),
+        Some(
+            "Rebuild uClibc-ng against kernel headers >= 5.1 (Buildroot does this unless the headers are older).",
+        ),
+        Some(
+            "Measured under QEMU only, not on hardware; the scan sees system-call numbers, not the structure sizes the library passes.",
         ),
     ),
     with(

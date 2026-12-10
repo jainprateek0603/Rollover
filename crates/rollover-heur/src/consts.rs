@@ -147,12 +147,13 @@ fn built(img: &Image<'_>) -> Vec<(u64, u32)> {
                         let rd = (w >> 7) & 31;
                         let hi = w & 0xffff_f000;
                         for &n in next {
-                            if n & 0x7f == 0x13 || n & 0x7f == 0x1b {
-                                if (n >> 12) & 7 == 0 && (n >> 15) & 31 == rd {
-                                    let lo = ((n as i32) >> 20) as u32;
-                                    out.push((off(i), hi.wrapping_add(lo)));
-                                    break;
-                                }
+                            if (n & 0x7f == 0x13 || n & 0x7f == 0x1b)
+                                && (n >> 12) & 7 == 0
+                                && (n >> 15) & 31 == rd
+                            {
+                                let lo = ((n as i32) >> 20) as u32;
+                                out.push((off(i), hi.wrapping_add(lo)));
+                                break;
                             }
                         }
                     }

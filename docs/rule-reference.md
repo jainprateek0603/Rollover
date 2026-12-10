@@ -16,11 +16,16 @@ sources behind each rule are in [RULES.md](RULES.md) and [RESEARCH.md](RESEARCH.
 | [RO-ABI-008](#ro-abi-008) | 32-bit Bionic object uses time | high | high | unix2038 | v0.1 |
 | [RO-ABI-009](#ro-abi-009) | Object linked to a 32-bit time_t uClibc-ng | high | medium | unix2038 | v0.1 |
 | [RO-ABI-010](#ro-abi-010) | Time function looked up by name at run time | medium | low | unix2038 | v0.1 |
-| [RO-ABI-011](#ro-abi-011) | Static binary: not analysable yet | info | - | - | v0.1 |
+| [RO-ABI-011](#ro-abi-011) | Static binary: not analysable | info | - | - | v0.1 |
+| [RO-HEU-001](#ro-heu-001) | Static binary likely uses 32-bit time_t (heuristic) | high | medium | unix2038 | v0.5 |
+| [RO-HEU-002](#ro-heu-002) | Static binary: time ABI from heuristics | info | low | - | v0.5 |
+| [RO-HEU-003](#ro-heu-003) | Static binary: C++ library code uses 32-bit time_t | medium | medium | unix2038 | v0.5 |
+| [RO-HEU-004](#ro-heu-004) | 64-bit time value truncated to 32 bits (heuristic) | medium | low | unix2038 | v0.5 |
 | [RO-ABI-012](#ro-abi-012) | Guarded time64 fallback runs on this C library | high | medium | unix2038 | v0.1 |
 | [RO-LIB-001](#ro-lib-001) | C library has no time64 entry points | high | high | unix2038 | v0.1 |
 | [RO-LIB-002](#ro-lib-002) | Mixed-ABI library edge | medium | low | already-now | v0.2 |
 | [RO-LIB-003](#ro-lib-003) | Inherited exposure from a library | low | low | unix2038 | v0.2 |
+| [RO-LIB-004](#ro-lib-004) | uClibc-ng with 64-bit time_t calls 32-bit kernel interfaces | high | low | already-now | v0.5 |
 | [RO-RT-001](#ro-rt-001) | Go on a 32-bit port: file times and time setting break | medium | medium | unix2038 | v0.1 |
 | [RO-RT-002](#ro-rt-002) | Go on a 32-bit port: wall clock valid until 2106 | info | medium | unix2106 | v0.1 |
 | [RO-KRN-001](#ro-krn-001) | 32-bit kernel older than 5.1 | high | high | unix2038 | v0.1 |
@@ -133,9 +138,44 @@ sources behind each rule are in [RULES.md](RULES.md) and [RESEARCH.md](RESEARCH.
 
 ## RO-ABI-011
 
-**Static binary: not analysable yet**
+**Static binary: not analysable**
 
-- Trigger: Statically linked binary with no recognised language runtime; static-binary heuristics arrive in v0.5.
+- Trigger: Statically linked binary with no recognised language runtime, and the heuristics (v0.5) found no decisive evidence or did not run (--no-heuristics).
+- Limits: Stripped static glibc >= 2.31 binaries contain both the 32-bit and the time64 code paths; only a symbol table (or rollover confirm) tells which one the program calls. Static uClibc-ng binaries carry no version, so the UCLIBC_USE_TIME64 state stays unknown unless time64 system calls are present.
+
+## RO-HEU-001
+
+**Static binary likely uses 32-bit time_t (heuristic)**
+
+- Trigger: Static binary on a 32-bit ABI where the heuristics decide time32: the program calls legacy glibc time functions (symbol table), or the C library makes 32-bit time system calls and no time64 ones (musl < 1.2.0, glibc < 2.31), or Bionic.
+- Failure mode: The program reads, sets or waits on time through 32-bit time_t; after 2038-01-19 calls fail with EOVERFLOW (newer C libraries) or return wrapped 1901 values.
+- Remediation: Rebuild with -D_TIME_BITS=64 -D_FILE_OFFSET_BITS=64 (glibc >= 2.34), against musl >= 1.2.0, or with uClibc-ng >= 1.0.46 and UCLIBC_USE_TIME64=y; for Bionic, move to a 64-bit ABI. Rebuilding changes the ABI of libraries that expose time_t: rebuild their users together.
+- Limits: Heuristic: dead code that calls a legacy function counts; system-call numbers loaded far from the call instruction or through tables are not seen. Measured on the corpus (docs/STATUS.md, corpus/evaluate-heuristics.py).
+
+## RO-HEU-002
+
+**Static binary: time ABI from heuristics**
+
+- Trigger: Static binary whose time ABI the heuristics decided as time64 or none-observed (time64 system calls or time64 function calls, or an ABI with only 64-bit time_t); lists the evidence.
+- Limits: A static binary may contain time32 code the scan did not see (numbers loaded through tables, custom system-call wrappers, 32-bit time fields in program data).
+
+## RO-HEU-003
+
+**Static binary: C++ library code uses 32-bit time_t**
+
+- Trigger: Static glibc binary whose own code uses the time64 functions while C++ standard library code linked into it (for example std::chrono::system_clock::now) calls legacy 32-bit ones.
+- Failure mode: The C++ library part reads the clock through 32-bit time_t: std::chrono clocks fail or wrap after 2038-01-19 although the program was built with 64-bit time_t.
+- Remediation: Link against a libstdc++ built with -D_TIME_BITS=64 (or GCC >= 14 configured for time64), or link it dynamically against a fixed library.
+- Limits: Needs a symbol table; mangled names identify the library code.
+
+## RO-HEU-004
+
+**64-bit time value truncated to 32 bits (heuristic)**
+
+- Trigger: x86-64 or AArch64 code whose first use of the 64-bit result of time() or mktime() is a 32-bit store, a 32-bit register copy or a sign extension of the low half.
+- Failure mode: The program keeps the time in a 32-bit field: after 2038-01-19 the stored value wraps to 1901 even though the C library and the ABI have 64-bit time_t.
+- Remediation: Store time values in time_t or int64_t fields.
+- Limits: Low confidence: a narrowing may be harmless (only the low bits used, for example as a seed); results of clock_gettime() and gettimeofday() are read from memory and are not followed.
 
 ## RO-ABI-012
 
@@ -170,6 +210,15 @@ sources behind each rule are in [RULES.md](RULES.md) and [RESEARCH.md](RESEARCH.
 - Failure mode: Calls into the library may hit its 2038 failure; the symbols bound from the library are listed.
 - Remediation: Fix the library first (see its findings).
 - Limits: Whether the object reaches the library's time code is not analysed; only direct dependencies are reported.
+
+## RO-LIB-004
+
+**uClibc-ng with 64-bit time_t calls 32-bit kernel interfaces**
+
+- Trigger: uClibc-ng library whose difftime converts a 64-bit time_t (UCLIBC_USE_TIME64=y) but which makes no time64 system call and calls the legacy clock_gettime (built against kernel headers older than 5.1; heuristic).
+- Failure mode: clock_gettime passes a 16-byte struct timespec to the legacy system call, which fills 8 bytes: tv_sec carries the nanoseconds in its upper half, so times are wrong already now (measured under qemu-user in M4, docs/RESEARCH.md 2.3).
+- Remediation: Rebuild uClibc-ng against kernel headers >= 5.1 (Buildroot does this unless the headers are older).
+- Limits: Measured under QEMU only, not on hardware; the scan sees system-call numbers, not the structure sizes the library passes.
 
 ## RO-RT-001
 

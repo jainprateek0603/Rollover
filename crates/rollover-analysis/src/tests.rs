@@ -905,7 +905,8 @@ fn image_and_component_rules() {
     );
     assert_eq!(rules(obj(&r, "bin/busybox")), ["RO-ABI-001", "RO-NTP-001"]);
     let gps = obj(&r, "usr/sbin/gpsd");
-    assert_eq!(rules(gps), ["RO-ABI-001", "RO-GPS-002"]);
+    // RO-GPS-001 (v0.5): gpsd at a path the knowledge base lists as a time consumer.
+    assert_eq!(rules(gps), ["RO-ABI-001", "RO-GPS-002", "RO-GPS-001"]);
     assert_eq!(
         gps.findings[1].confidence,
         Some(rollover_model::Confidence::Medium)

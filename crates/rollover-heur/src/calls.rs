@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::decode::{Ins, decode, engine, imm, operands, reg};
+use crate::decode::{Engines, Ins, decode, imm, operands, reg};
 use crate::image::{Arch, Image};
 
 /// Largest function body decoded.
@@ -92,7 +92,7 @@ pub fn scan(img: &Image<'_>, legacy: &[String], time64: &[String]) -> Calls {
     let mut out_time64 = BTreeSet::new();
     let mut seen = HashSet::new();
     let mut budget = MAX_INSNS;
-    let mut engines: HashMap<bool, capstone::Capstone> = HashMap::new();
+    let mut engines = Engines::new(img.arch, img.little);
     for f in &funcs {
         if !seen.insert(f.addr) || wrapper(f.addr) || f.size > MAX_FUNC {
             continue;
@@ -100,13 +100,10 @@ pub fn scan(img: &Image<'_>, legacy: &[String], time64: &[String]) -> Calls {
         let Some(code) = img.bytes_at(f.addr, f.size) else {
             continue;
         };
-        if !engines.contains_key(&f.thumb) {
-            let Some(cs) = engine(img.arch, img.little, f.thumb) else {
-                continue;
-            };
-            engines.insert(f.thumb, cs);
-        }
-        let ins = decode(&engines[&f.thumb], code, f.addr, budget);
+        let Some(cs) = engines.get(f.thumb) else {
+            continue;
+        };
+        let ins = decode(cs, code, f.addr, budget);
         budget = budget.saturating_sub(ins.len());
         let mut t9: Option<u64> = None;
         let mut auipc: HashMap<String, u64> = HashMap::new();

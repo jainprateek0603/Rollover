@@ -107,6 +107,7 @@ fn report() -> Report {
             ),
             suppressed,
         ],
+        heuristics: None,
         warnings: vec![HOSTILE.into()],
     };
     let mut by_status = BTreeMap::new();

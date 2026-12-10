@@ -46,7 +46,7 @@ enum Outcome {
         sha256: String,
         size: u64,
         facts: Option<Box<ElfFacts>>,
-        heur: Option<HeurFacts>,
+        heur: Option<Box<HeurFacts>>,
     },
     Issue(Vec<u8>, IssueKind, String),
 }
@@ -155,7 +155,7 @@ pub fn build(
                 None
             };
             let heur = match (heur, &facts) {
-                (Some(h), Some(f)) => heuristics::run(h, &data, f),
+                (Some(h), Some(f)) => heuristics::run(h, &data, f).map(Box::new),
                 _ => None,
             };
             Outcome::Elf {
@@ -194,7 +194,7 @@ pub fn build(
                 e.0.extend(paths);
                 if facts.is_some() {
                     e.2 = facts;
-                    e.3 = heur;
+                    e.3 = heur.map(|h| *h);
                 }
             }
         }

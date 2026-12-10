@@ -39,6 +39,7 @@ False negatives: time kept in custom 32-bit fields; calls through `dlopen`ed lib
 | RO-LIB-001 | Root file system's C library has no time64 entry points: glibc < 2.34 on a `dual` ABI, musl < 1.2.0 on a `redirect` ABI, uClibc-ng < 1.0.46 | High | High | 2038 | v1 |
 | RO-LIB-002 | Mixed-ABI edge: a `Time64` object binds non-libc symbols from a `Time32` library, or the reverse | Medium | Low | now / 2038 | v1 |
 | RO-LIB-003 | Object depends on a library with High findings (inherited exposure; symbols listed) | Low | Low | 2038 | v1 |
+| RO-LIB-004 | uClibc-ng with 64-bit `time_t` (`difftime` converts 64-bit values) that makes no time64 system call and calls the legacy `clock_gettime` (kernel headers < 5.1; heuristic) | High | Low | now | v3 |
 
 RO-LIB-001 means no binary can be fixed without upgrading the C library first.
 RO-LIB-002 can corrupt data **today** if the shared interface passes `time_t`, `timespec`,
@@ -63,6 +64,30 @@ metadata the tool uses.
 
 Confidence is Medium because behaviour is tied to the Go version; the KB records the
 versions checked (Go master, December 2026). Upstream issue: golang/go#60248.
+
+## Heuristics (RO-HEU)
+
+| ID | Trigger | Risk | Conf. | Date | Ver |
+|---|---|---|---|---|---|
+| RO-HEU-001 | Static binary on a 32-bit ABI decided time32 by the heuristic stage: direct calls to legacy glibc time functions (symbol table), 32-bit time system calls without time64 ones (musl < 1.2.0, glibc < 2.31), a uClibc-ng whose `time()` uses the `time` system call or whose `difftime` converts 32-bit values, or Bionic | High | Medium | 2038 | v3 |
+| RO-HEU-002 | Static binary decided time64 or none-observed by the heuristic stage (evidence only) | Info | Low | - | v3 |
+| RO-HEU-003 | Static glibc binary: own code uses time64 functions, C++ standard library code linked in calls legacy ones | Medium | Medium | 2038 | v3 |
+| RO-HEU-004 | x86-64/AArch64: the first use of a 64-bit `time()`/`mktime()` result is 32 bits wide (store, register copy, sign extension) | Medium | Low | 2038 | v3 |
+
+As built in v0.5 (ARCHITECTURE.md 14.1): the heuristic stage (`rollover-heur`, the only
+crate that links Capstone) runs on static binaries (syscall-number scan, C library
+markers, direct calls in the symbol table, NTP constants, truncation), on the uClibc-ng
+library (syscall scan and `difftime`), and on every other user-space object (NTP
+constants; truncation on x86-64/AArch64). `rollover scan --no-heuristics` turns it off;
+static binaries are then RO-ABI-011 as in v0.1. Where the evidence does not decide, the
+object stays `unknown` (`static-undecided`, `uclibc-time64-state`) with RO-ABI-011 and
+the evidence listed. Precision, recall and unknown rates on the corpus are in
+docs/STATUS.md (`corpus/evaluate-heuristics.py`).
+
+False positives: legacy calls in dead code; truncations of values only used for their
+low bits. False negatives: system-call numbers loaded far from the call instruction or
+through tables; time kept in 32-bit program fields; static glibc >= 2.31 without a
+symbol table (both code paths are linked in, so the stage reports `unknown`).
 
 ## Kernel (RO-KRN)
 
@@ -109,6 +134,16 @@ least one time32 or mixed object in the analysed root.
 
 Remediation: BusyBox >= 1.37.0 or backport commit `85acf71d`; gpsd >= 3.23.1; ask the
 receiver vendor for the week-number pivot date.
+
+As built in v0.5: RO-NTP-002 is reported on any object (other than BusyBox, which
+RO-NTP-001 judges by version) that contains the NTP offset 2,208,988,800 (`0x83AA7E80`)
+as a stored word or built by an instruction pair; the era-1 constant (`0x7C558180`) is
+listed as evidence but does not prove era handling, because it is also what unsigned
+32-bit code adds to subtract the offset (docs/RESEARCH.md 8). RO-GPS-001 is reported on
+an object at a `[[time_consumer]]` path of `data/timeline.toml` (gpsd, ts2phc) or
+containing one of its strings (the GPSD JSON reference clock of ntpd/NTPsec). GPS-epoch
+constants are not used: 1024 weeks in seconds (`0x24EA0000`) occurs in the data of every
+static glibc binary of the corpus.
 
 As built in v0.3: RO-NTP-001 and RO-GPS-002 are reported on the BusyBox or gpsd object.
 BusyBox's version comes from its banner and the ntpd applet from its applet table;

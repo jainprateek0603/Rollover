@@ -67,10 +67,11 @@ impl Default for ScanOptions {
 /// Strings the ELF stage looks for: every time-symbol name (for `dlsym` lookups and the
 /// guarded fallback), the uClibc-ng banner and Rust panic paths.
 pub fn needles(kb: &Kb) -> Needles {
-    Needles::new(
-        kb.all_symbol_names(),
-        [b"uClibc-ng release".to_vec(), b"/rustc/".to_vec()],
-    )
+    let mut prefixes = vec![b"uClibc-ng release".to_vec(), b"/rustc/".to_vec()];
+    for c in &kb.time_consumers {
+        prefixes.extend(c.strings.iter().map(|s| s.as_bytes().to_vec()));
+    }
+    Needles::new(kb.all_symbol_names(), prefixes)
 }
 
 /// Scans a directory (root file system) or a single file.
@@ -203,6 +204,7 @@ pub fn scan_target(
                 inst_idx[i].map(|k| &instances[k]),
                 &elsewhere,
                 kb,
+                inv.objects[i].heur.as_ref(),
             )
         })
         .collect();
@@ -336,6 +338,15 @@ pub fn scan_target(
             runtime: o.facts.runtime.clone(),
             status: c.status,
             findings: c.findings,
+            heuristics: o.heur.clone().filter(|h| {
+                h.syscall_sites > 0
+                    || h.libc.is_some()
+                    || h.symbol_table
+                    || h.difftime_bits.is_some()
+                    || !h.constants.is_empty()
+                    || !h.truncations.is_empty()
+                    || !h.notes.is_empty()
+            }),
             warnings: o.facts.warnings.clone(),
         });
     }
@@ -389,7 +400,22 @@ pub fn scan_target(
                     source: format!("time64 since {}: {}", f.time64_since, f.source),
                 });
             }
-            findings.push(finding("RO-LIB-001", ev));
+            let mut f = finding("RO-LIB-001", ev);
+            if inst.heuristic {
+                f.confidence = Some(rollover_model::Confidence::Medium);
+            }
+            findings.push(f);
+        }
+        if inst.time64_without_syscalls && (users[i] > 0 || inst.default) {
+            findings.push(finding(
+                "RO-LIB-004",
+                vec![Evidence::Libc {
+                    family: inst.family,
+                    version: inst.version.as_ref().map(Version::to_string),
+                    path: Some(PathText::from_bytes(&o.paths[0])),
+                    detail: inst.evidence.join("; "),
+                }],
+            ));
         }
     }
     if let Some(root) = &inv.root {
@@ -473,6 +499,15 @@ pub fn scan_target(
             system.components.push(c);
         }
         system.zoneinfo = image::zoneinfo(root, tree);
+    }
+    // Heuristic object rules: RO-HEU-004, RO-NTP-002, RO-GPS-001.
+    for (i, o) in inv.objects.iter().enumerate() {
+        let busybox = system
+            .components
+            .iter()
+            .any(|c| c.name == "busybox" && c.path.text.as_bytes() == o.paths[0].as_slice());
+        let extra = heuristics::object_findings(kb, &o.facts, o.heur.as_ref(), &o.paths, busybox);
+        objects[i].findings.extend(extra);
     }
     let time32 = objects
         .iter()

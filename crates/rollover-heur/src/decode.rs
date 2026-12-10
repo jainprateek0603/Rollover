@@ -79,6 +79,30 @@ pub fn engine(arch: Arch, little: bool, thumb: bool) -> Option<Capstone> {
     cs.ok()
 }
 
+/// Capstone handles created on first use, one per instruction set (ARM and Thumb).
+pub struct Engines {
+    arch: Arch,
+    little: bool,
+    slots: [Option<Option<Capstone>>; 2],
+}
+
+impl Engines {
+    pub fn new(arch: Arch, little: bool) -> Engines {
+        Engines {
+            arch,
+            little,
+            slots: [None, None],
+        }
+    }
+
+    pub fn get(&mut self, thumb: bool) -> Option<&Capstone> {
+        let (arch, little) = (self.arch, self.little);
+        self.slots[usize::from(thumb)]
+            .get_or_insert_with(|| engine(arch, little, thumb))
+            .as_ref()
+    }
+}
+
 /// Decodes `code` at `addr` until the first invalid instruction or `max` instructions.
 pub fn decode(cs: &Capstone, code: &[u8], addr: u64, max: usize) -> Vec<Ins> {
     let Ok(insns) = cs.disasm_count(code, addr, max) else {

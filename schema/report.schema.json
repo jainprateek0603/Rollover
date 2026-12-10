@@ -185,6 +185,43 @@
         "high"
       ]
     },
+    "ConstantHit": {
+      "description": "A constant of interest (NTP, GPS) found in an object.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "how": {
+          "description": "How it was found: `data` (stored word) or `code` (built by instructions).",
+          "type": "string"
+        },
+        "name": {
+          "description": "Knowledge-base name (`ntp-unix-offset`).",
+          "type": "string"
+        },
+        "offset": {
+          "description": "File offset of the first hit.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "value": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "offset",
+        "how",
+        "count"
+      ]
+    },
     "Dependency": {
       "description": "One `DT_NEEDED` entry.",
       "type": "object",
@@ -909,6 +946,108 @@
         "exfat"
       ]
     },
+    "HeurFacts": {
+      "description": "Facts from the heuristic stage. Every field is a heuristic: see the limits in\ndocs/RULES.md (RO-HEU) before relying on it.",
+      "type": "object",
+      "properties": {
+        "constants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConstantHit"
+          }
+        },
+        "difftime_bits": {
+          "description": "Width of `time_t` seen in the code of `difftime` (32 or 64).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "legacy_calls": {
+          "description": "Legacy (32-bit `time_t`) C library functions called directly.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "legacy_library_calls": {
+          "description": "Legacy functions called only from C++ standard library code in the binary.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "libc": {
+          "description": "C library recognised from strings of a static binary.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LibcFamily"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "libc_markers": {
+          "description": "The strings that identified it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notes": {
+          "description": "Limits hit and other remarks.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "symbol_table": {
+          "description": "The object has a symbol table, so `legacy_calls`/`time64_calls` were looked for.",
+          "type": "boolean"
+        },
+        "syscall_sites": {
+          "description": "System-call instructions found.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "syscall_unresolved": {
+          "description": "Of those, sites whose number could not be resolved.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "syscalls": {
+          "description": "Time-related system calls with a resolved number.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SyscallSite"
+          }
+        },
+        "time64_calls": {
+          "description": "Time64 C library functions called directly.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "truncations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TruncationHit"
+          }
+        }
+      },
+      "required": [
+        "syscall_sites",
+        "syscall_unresolved",
+        "symbol_table"
+      ]
+    },
     "ImageInfo": {
       "description": "Firmware image facts (docs/ARCHITECTURE.md 13).",
       "type": "object",
@@ -1377,6 +1516,17 @@
           "items": {
             "$ref": "#/$defs/Finding"
           }
+        },
+        "heuristics": {
+          "description": "Facts from the heuristic stage (v0.5) when it found anything.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HeurFacts"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "interp": {
           "description": "Bytes from the input as lossy UTF-8 text.",
@@ -2068,6 +2218,36 @@
         "count"
       ]
     },
+    "SyscallSite": {
+      "description": "A time-related system call found by the syscall-number scan.",
+      "type": "object",
+      "properties": {
+        "abi": {
+          "$ref": "#/$defs/SyscallAbi"
+        },
+        "count": {
+          "description": "Number of call sites with this number.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "name": {
+          "description": "Kernel name (`clock_gettime64`).",
+          "type": "string"
+        },
+        "number": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "number",
+        "abi",
+        "count"
+      ]
+    },
     "SystemInfo": {
       "type": "object",
       "properties": {
@@ -2145,12 +2325,42 @@
         "version"
       ]
     },
+    "TruncationHit": {
+      "description": "A 32-bit store of a 64-bit time value (truncation heuristic).",
+      "type": "object",
+      "properties": {
+        "address": {
+          "description": "Virtual address of the store.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "callee": {
+          "description": "Function whose result is truncated (`time`).",
+          "type": "string"
+        },
+        "instruction": {
+          "description": "The store instruction as disassembled.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "callee",
+        "address",
+        "instruction"
+      ]
+    },
     "UnknownReason": {
       "oneOf": [
         {
-          "description": "Statically linked, no recognised runtime (v1 has no static heuristics).",
+          "description": "Statically linked, no recognised runtime, and no heuristic evidence (heuristics\noff, or the C library of the binary was not recognised).",
           "type": "string",
           "const": "static-no-imports"
+        },
+        {
+          "description": "Statically linked: the heuristics recognised the C library but found nothing that\ndecides the width of `time_t` (for example a stripped glibc >= 2.31 binary).",
+          "type": "string",
+          "const": "static-undecided"
         },
         {
           "description": "uClibc-ng >= 1.0.46: the `UCLIBC_USE_TIME64` state of the library is not known.",

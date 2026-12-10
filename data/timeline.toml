@@ -153,7 +153,9 @@ source = "https://github.com/tytso/e2fsprogs/blob/master/doc/RelNotes/v1.46.4.tx
 verified = "2026-12-09"
 
 # ---- Constants (heuristic stage, v0.5) ------------------------------------------------
-# group   ntp (RO-NTP-002) or gps (RO-GPS-001 evidence)
+# group   ntp (RO-NTP-002) or gps (none yet: 1024 weeks in seconds, 0x24EA0000, occurs in
+#         the data of every static glibc binary of the corpus, so GPS constants are not
+#         used as evidence)
 # width   bytes when stored as data; code that builds the value from instruction
 #         immediates is found as well (rollover-heur)
 
@@ -175,26 +177,6 @@ width = 4
 note = "Unix time of NTP era 1 (2036-02-07 06:28:16, 0x7C558180); equal to -0x83AA7E80 modulo 2^32, so it also appears where unsigned 32-bit code subtracts the offset"
 research = "1"
 source = "https://www.rfc-editor.org/rfc/rfc4330 (section 3)"
-verified = "2026-12-10"
-
-[[constant]]
-key = "gps-epoch-unix"
-group = "gps"
-value = 315964800
-width = 4
-note = "Unix time of the GPS epoch 1980-01-06 (0x12D53D80)"
-research = "1"
-source = "https://www.gps.gov/technical/icwg/IS-GPS-200N.pdf (section 3.3.4)"
-verified = "2026-12-10"
-
-[[constant]]
-key = "gps-1024-weeks"
-group = "gps"
-value = 619315200
-width = 4
-note = "1024 weeks in seconds (0x24EA0000): one 10-bit week-number cycle"
-research = "8"
-source = "https://www.gps.gov/technical/icwg/IS-GPS-200N.pdf (section 20.3.3.3.1.1)"
 verified = "2026-12-10"
 
 # ---- GPS time consumers (RO-GPS-001) --------------------------------------------------

@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 use rollover_fs::SafeRoot;
 use rollover_kb::{Kb, Version};
 use rollover_model::{
-    ByteStr, Distro, ElfFacts, ElfKind, KernelFact, LibcFamily, PathText, TimeMode,
+    ByteStr, Distro, ElfFacts, ElfKind, HeurFacts, KernelFact, LibcFamily, PathText, SyscallAbi,
+    TimeMode,
 };
 
 use crate::inventory::Object;
@@ -30,6 +31,11 @@ pub struct Instance {
     /// The fallback instance for objects of this family and ABI whose search found no
     /// C library (one per pair).
     pub default: bool,
+    /// `time64_capable` comes from the heuristic stage (uClibc-ng, v0.5).
+    pub heuristic: bool,
+    /// uClibc-ng built with `UCLIBC_USE_TIME64` but making only 32-bit time system calls
+    /// (kernel headers older than 5.1): RO-LIB-004.
+    pub time64_without_syscalls: bool,
 }
 
 fn basename(p: &[u8]) -> &[u8] {
@@ -201,6 +207,63 @@ pub fn find_instances(objects: &[Object], abi_of: &[Option<String>], kb: &Kb) ->
     out
 }
 
+/// `UCLIBC_USE_TIME64` from heuristic facts of the library (research item 2): time64
+/// system calls mean on (and kernel headers >= 5.1); `difftime` converting a 64-bit
+/// `time_t` means on, a 32-bit one off; a `time` system call means off (uClibc-ng's
+/// `time()` uses it only without the switch, libc/sysdeps/linux/common/time.c).
+/// Returns (switch on, on but without time64 system calls).
+pub fn uclibc_switch(h: &HeurFacts, evidence: &mut Vec<String>) -> Option<(bool, bool)> {
+    let t64: Vec<&str> = h
+        .syscalls
+        .iter()
+        .filter(|s| s.abi == SyscallAbi::Time64)
+        .map(|s| s.name.as_str())
+        .collect();
+    let time_call = h
+        .syscalls
+        .iter()
+        .any(|s| s.abi == SyscallAbi::Time32 && s.name == "time");
+    let legacy_clock = h
+        .syscalls
+        .iter()
+        .any(|s| s.abi == SyscallAbi::Time32 && s.name == "clock_gettime");
+    if !t64.is_empty() {
+        evidence.push(format!(
+            "heuristic: the library makes time64 system calls ({}): UCLIBC_USE_TIME64=y",
+            t64.join(", ")
+        ));
+        return Some((true, false));
+    }
+    match (h.difftime_bits, time_call) {
+        (Some(64), false) => {
+            evidence
+                .push("heuristic: difftime converts a 64-bit time_t: UCLIBC_USE_TIME64=y".into());
+            let broken = legacy_clock;
+            if broken {
+                evidence.push(
+                    "heuristic: no time64 system call, legacy clock_gettime system call present: built against kernel headers older than 5.1".into(),
+                );
+            }
+            Some((true, broken))
+        }
+        (Some(32), _) | (None, true) => {
+            evidence.push(if h.difftime_bits == Some(32) {
+                "heuristic: difftime converts a 32-bit time_t: UCLIBC_USE_TIME64 off".into()
+            } else {
+                "heuristic: time() uses the time system call: UCLIBC_USE_TIME64 off".into()
+            });
+            Some((false, false))
+        }
+        (Some(64), true) => {
+            evidence.push(
+                "heuristic: difftime and the time system call disagree; state unknown".into(),
+            );
+            None
+        }
+        _ => None,
+    }
+}
+
 /// Version and time64 capability of one C library file.
 fn describe(
     objects: &[Object],
@@ -213,6 +276,8 @@ fn describe(
     {
         let o = &objects[object];
         let mut evidence = Vec::new();
+        let mut heuristic = false;
+        let mut time64_without_syscalls = false;
         let since = kb
             .libc_fact(family)
             .and_then(|l| Version::parse(&l.time64_since));
@@ -248,10 +313,22 @@ fn describe(
                         evidence.push(format!("older than {s}: no UCLIBC_USE_TIME64 switch"));
                         Some(false)
                     }
-                    _ => {
-                        evidence.push("UCLIBC_USE_TIME64 state not visible in the library".into());
-                        None
-                    }
+                    _ => match o
+                        .heur
+                        .as_ref()
+                        .and_then(|h| uclibc_switch(h, &mut evidence))
+                    {
+                        Some((on, broken)) => {
+                            heuristic = true;
+                            time64_without_syscalls = broken;
+                            Some(on)
+                        }
+                        None => {
+                            evidence
+                                .push("UCLIBC_USE_TIME64 state not visible in the library".into());
+                            None
+                        }
+                    },
                 };
                 (v, cap)
             }
@@ -284,6 +361,8 @@ fn describe(
             object,
             evidence,
             default,
+            heuristic,
+            time64_without_syscalls,
         }
     }
 }
