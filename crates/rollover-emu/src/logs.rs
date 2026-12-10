@@ -149,6 +149,9 @@ pub fn shim_events(log: &str) -> Vec<ShimEvent> {
         } else {
             first
         };
+        if kind.is_empty() {
+            continue;
+        }
         let mut func = String::new();
         let mut sec = None;
         for w in words.clone() {
@@ -222,7 +225,8 @@ mod tests {
         let log = "rollover-shim pid=2 start offset_ns=5 shared=1\n\
                    rollover-shim pid=2 read fn=clock_gettime clock=0 sec=2147483670\n\
                    rollover-shim pid=9 set fn=settimeofday sec=-2208988200 nsec=0 old_sec=1\n\
-                   other\n";
+                   other\n\
+                   rollover-shim pid=3\n";
         let e = shim_events(log);
         assert_eq!(e.len(), 3);
         assert_eq!(e[1].kind, "read");
