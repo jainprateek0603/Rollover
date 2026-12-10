@@ -618,6 +618,20 @@ impl Confirmer {
         Ok((RunOut { run, shim }, qemu))
     }
 
+    /// Runs any program of the root (a guest path) with arguments in the execution
+    /// sandbox, at host time; used by the escape tests.
+    pub fn run_program(&mut self, program: &Path, args: &[&str]) -> Result<ProbeRun, String> {
+        let tool = Tool {
+            program: program.to_path_buf(),
+            argv0: program
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        };
+        self.run_guest(&tool, args, None, None, "run")
+            .map(|(o, _)| o.run)
+    }
+
     /// Runs one probe. Errors of the method (missing tool, QEMU) give `inconclusive`.
     pub fn probe(&mut self, probe: &Probe) -> ProbeResult {
         let mut res = ProbeResult {
