@@ -111,6 +111,18 @@ era 1 start 2,085,978,496 (`0x7C558180`); GPS epoch 1980-01-06 = Unix 315,964,80
   affected the same way. The conversion is the C library's: a kernel fills the legacy
   structure exactly as QEMU does. This contradicts the Buildroot rule quoted above for
   this toolchain build; it was not checked on hardware.
+- Telling the switch from a built library (research item 2, M5, 2026-12-10): the
+  syscall names change only through `UCLIBC_USE_TIME64` with new headers (time64 calls)
+  or not at all (old headers), but two code shapes follow the switch in the source of
+  1.0.50: `difftime(time_t, time_t)` converts its arguments with `(double)` (an
+  int-to-double instruction for a 32-bit `time_t`, a long-long conversion for a 64-bit
+  one; `libc/misc/time/time.c`), and `time()` uses the `time` system call only when
+  `__NR_time` exists and the switch is off (`libc/sysdeps/linux/common/time.c`).
+  Measured with `rollover __heur` on the corpus libraries: `libuClibc-1.0.50.so` (Bootlin
+  armv7-eabihf and mips32el, switch on) `difftime` 64-bit, no time64 call, legacy
+  `clock_gettime`; `libuClibc-1.0.43.so` (mips32el) `difftime` 32-bit and the `time`
+  system call. `gettimeofday` goes through `clock_gettime` in 1.0.50 whatever the
+  switch, so its absence is not evidence.
 
 ### 2.4 Bionic (Android)
 - "On 32-bit Android, `time_t` is 32-bit, which will overflow in 2038." Android does not
@@ -128,7 +140,19 @@ era 1 start 2,085,978,496 (`0x7C558180`); GPS epoch 1980-01-06 = Unix 315,964,80
   uClibc-ng 1.0.43 and 1.0.50 name the library `libuClibc-<version>.so` (`libc.so.0`
   links to it) and embed `uClibc-ng release release version <version>.`; musl 1.1.24 and
   1.2.5 `libc.so` contain the version as a separate string (`1.1.24`, `1.2.5`) and
-  `musl libc (<arch>)`. Static binaries: still a research item.
+  `musl libc (<arch>)`. Static binaries (M5, measured on the 1,050 static corpus probes,
+  every one recognised): glibc keeps `GLIBC_TUNABLES` and `Fatal glibc error`; musl
+  keeps its printf flag table `-0X+0X 0X-0x+0x 0x` (no version string); uClibc-ng keeps
+  its printf specifier table `npxXoudifFeEgGaACScs` (no version string, so the time64
+  switch of a static uClibc-ng binary is known only from its system calls or
+  `difftime`).
+- Static glibc >= 2.31 on 32-bit ABIs contains both code paths: the legacy wrapper
+  (`__clock_gettime`, alias `clock_gettime`) and `__clock_gettime64` live in the same
+  object file, and the C library makes time64 system calls internally. Only the call
+  sites (symbol table) show which one the program uses. On the Bootlin and Ubuntu
+  toolchains, libstdc++.a is built with 32-bit `time_t`: a program built with
+  `-D_TIME_BITS=64` still gets `std::chrono::system_clock::now` calling the legacy
+  `clock_gettime` (measured on the static `chrono` probes).
 
 ## 3. Architectures: ELF class is not `time_t` width
 
@@ -228,6 +252,30 @@ The table is encoded in [`data/abi.toml`](../data/abi.toml).
   is not visible in a Linux root filesystem.
 - gpsd 3.20-3.22 jumped back 1024 weeks in October 2021; fixed in 3.23
   ([CISA alert](https://us-cert.cisa.gov/ncas/current-activity/2021/10/21/gps-daemon-gpsd-rollover-bug)).
+- Era handling of NTP clients, read from their source on 2026-12-10 (research item 4,
+  partly):
+  - chrony 4.5: `UTI_Ntp64ToTimespec` maps NTP seconds around `NTP_ERA_SPLIT` (a pivot
+    near the build date) when `time_t` is 64-bit
+    ([util.c](https://github.com/mlichvar/chrony/blob/4.5/util.c)).
+  - OpenNTPD: `lfp_to_d` puts seconds <= `INT32_MAX` into era `NTP_ERA + 1` (the
+    RFC 4330 rule) ([util.c, ntp.h](https://github.com/openntpd-portable/openntpd-openbsd)).
+    The Ubuntu 24.04 armhf package (6.2p3-4.2) was not rebuilt for 64-bit `time_t`: its
+    `ntpctl`/`ntpd` imports the legacy time functions (RO-ABI-001 in the M5 evaluation).
+  - systemd-timesyncd v255 (unchanged on `main`): `manager_receive_response` rejects a
+    reply whose 32-bit receive or transmit seconds are below
+    `TIME_EPOCH + OFFSET_1900_1970`; after 2036-02-07 the 32-bit field wraps to small
+    values, so every reply is rejected and synchronisation stops
+    ([timesyncd-manager.c](https://github.com/systemd/systemd/blob/v255/src/timesync/timesyncd-manager.c)).
+    It converts timestamps in floating point, so the offset appears in the binary as the
+    double 2208988800.0 (`0x41E07554FD000000`), not as a 32-bit word. Not run.
+  - NTPsec 1.2.2 includes a build-date pivot (`PIVOT.h`, `libntp/ntp_calendar.c`); not
+    examined further.
+  - ntpclient, lwIP SNTP and ntpdate/sntp: not examined.
+- Constants as evidence (measured in M5): the NTP offset `0x83AA7E80` was found in none
+  of the real clients above as a 32-bit word (systemd-timesyncd has the double; chrony,
+  NTPsec and linuxptp `ts2phc` contain `0x7C558180`, which unsigned 32-bit code adds to
+  subtract the offset); 1024 weeks in seconds (`0x24EA0000`) occurs in the data of every
+  static glibc binary of the corpus, so GPS-epoch constants are not used as evidence.
 
 ## 9. Distributions and build systems (baselines for "what to expect")
 
@@ -293,14 +341,21 @@ libraries, linking, kernel, file systems and runtimes. Session at FOSDEM 2026:
 
 ## 12. Open research items
 1. musl and uClibc-ng version strings in static binaries (in `libc.so`: answered in
-   section 2.5).
+   section 2.5). **Answered in M5**: static musl and uClibc-ng binaries carry no version
+   string; their C library is recognised by printf tables (section 2.5).
 2. Reliable detection of `UCLIBC_USE_TIME64` from a built `libc.so` (syscall numbers used by
-   `clock_gettime`, structure sizes) - needed for uClibc-ng rootfs verdicts.
+   `clock_gettime`, structure sizes) - needed for uClibc-ng rootfs verdicts. **Answered
+   in M5** for the corpus libraries (section 2.3): time64 system calls, else the code of
+   `difftime`, else the `time` system call; checked on 1.0.43 (off; MIPS) and 1.0.50 (on;
+   ARM and MIPS), not on other architectures or vendor builds.
 3. QEMU user mode: confirm that guest `clock_gettime`/`gettimeofday`/`time` are served
    through host libc calls (interposable) and list the calls that use raw host syscalls.
    **Answered in M4** for QEMU 8.2.2 on arm, i386 and mips (docs/SPIKE-QEMU-TIME.md):
    every wall-clock read and set reaches the host C library; absolute `clock_nanosleep`
    and futex deadlines, message-queue deadlines and kernel timestamps do not.
 4. Era handling in systemd-timesyncd, ntpclient, OpenNTPD, lwIP SNTP, ntpdate/sntp.
+   **Partly answered in M5** from the source (section 8): chrony and OpenNTPD handle the
+   era; systemd-timesyncd stops synchronising in era 1; ntpclient, lwIP SNTP and
+   ntpdate/sntp remain open, and nothing was run against an era-1 server.
 5. Behaviour of 32-bit TZif readers (old glibc, uClibc, musl < 1.2) with slim files.
 6. Exact `utmp` field widths per glibc ABI before and after 2.40.

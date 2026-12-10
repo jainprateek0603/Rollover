@@ -137,7 +137,10 @@ receiver vendor for the week-number pivot date.
 
 As built in v0.5: RO-NTP-002 is reported on any object (other than BusyBox, which
 RO-NTP-001 judges by version) that contains the NTP offset 2,208,988,800 (`0x83AA7E80`)
-as a stored word or built by an instruction pair; the era-1 constant (`0x7C558180`) is
+as a stored word, built by an instruction pair, or stored as a double; objects at the
+path of an `[[ntp_client]]` of `data/timeline.toml` whose source handles the era
+(chrony, OpenNTPD) are skipped, and those whose source fails in era 1
+(systemd-timesyncd) get Medium confidence. The era-1 constant (`0x7C558180`) is
 listed as evidence but does not prove era handling, because it is also what unsigned
 32-bit code adds to subtract the offset (docs/RESEARCH.md 8). RO-GPS-001 is reported on
 an object at a `[[time_consumer]]` path of `data/timeline.toml` (gpsd, ts2phc) or

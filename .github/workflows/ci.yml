@@ -169,14 +169,44 @@ jobs:
       - name: Spike measurement (guest time paths reached by the shim)
         run: python3 corpus/spike/run.py
 
+  heuristics:
+    # docs/PLAN.md M5: the heuristic stage on the static corpus probes (precision of
+    # "likely time32" >= 0.95, unknown rate reported), no change to dynamic verdicts
+    # except uClibc-ng >= 1.0.46, uClibc-ng library state, truncation probes, real NTP/GPS
+    # clients and the DWARF assist (corpus/evaluate-heuristics.py).
+    runs-on: ubuntu-24.04
+    env:
+      BOOTLIN: bootlin-armv7-eabihf-glibc bootlin-armv7-eabihf-musl bootlin-armv7-eabihf-musl-old bootlin-armv7-eabihf-uclibc bootlin-mips32el-uclibc bootlin-mips32el-uclibc-old bootlin-aarch64-glibc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install pinned toolchains
+        run: |
+          sudo apt-get update
+          sudo $(python3 corpus/fetch-toolchains.py --apt)
+      - run: python3 corpus/fetch-toolchains.py $BOOTLIN
+      - run: python3 corpus/build.py ubuntu-armhf-glibc ubuntu-i686-glibc ubuntu-x86_64-glibc ubuntu-x86_64-musl $BOOTLIN
+      - run: python3 corpus/heur/build.py
+      - run: python3 corpus/fetch-timeclients.py
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --locked -p rollover-heur -p rollover-elf -p rollover-analysis
+      - run: cargo build --release --locked -p rollover-cli
+      - name: M5 acceptance (heuristics on the corpus)
+        run: python3 corpus/evaluate-heuristics.py ubuntu-armhf-glibc ubuntu-i686-glibc ubuntu-x86_64-glibc ubuntu-x86_64-musl $BOOTLIN
+
   kb-reproducible:
-    # The committed knowledge base must match what tools/kbgen.py writes at the pinned
-    # upstream tags; this also catches hand edits to data/time-symbols.toml.
+    # The committed knowledge base must match what tools/kbgen.py and tools/sysgen.py
+    # write at the pinned upstream tags; this also catches hand edits to
+    # data/time-symbols.toml and data/syscalls.toml.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python3 tools/kbgen.py -o "$RUNNER_TEMP/time-symbols.toml"
       - run: diff -u data/time-symbols.toml "$RUNNER_TEMP/time-symbols.toml"
+      - run: python3 tools/sysgen.py -o "$RUNNER_TEMP/syscalls.toml"
+      - run: diff -u data/syscalls.toml "$RUNNER_TEMP/syscalls.toml"
 
   perf:
     # docs/PLAN.md M1: a 10,000-file synthetic tree (2,000 ELF objects, linked against a

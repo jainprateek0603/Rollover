@@ -22,6 +22,9 @@ built here is committed; `corpus/out/` and `corpus/toolchains/` are ignored by g
 | `dynprobe/minibox.c` | multi-call `date`/`touch`/`stat`/`ntpd` with the C library's own time code, for the `rollover confirm` evaluation (`-DNTP_NAIVE`: NTP client without era handling) |
 | `fetch-busybox.py` | downloads Ubuntu's static BusyBox for armhf and i386 (22.04 and 24.04), pinned by SHA-256, into `out/busybox/` |
 | `evaluate-dynamic.py` | M4 acceptance: `rollover confirm` probe outcomes per toolchain, flag set and NTP client variant, on real BusyBox binaries, and the `--evidence` merge; writes `out/dynamic/evaluation.json` |
+| `heur/` | M5 truncation probes (`trunc_*.c` keep a `time()`/`mktime()` result in 32 bits, `notrunc*.c` do not) and `libplain/` (a library whose interface has no time type); `heur/build.py` builds them for x86-64 and AArch64 and builds libmix/libplain pairs with debug information into `out/heur/` |
+| `fetch-timeclients.py` | downloads real NTP and GPS clients (chrony, NTPsec, gpsd, linuxptp, systemd-timesyncd, OpenNTPD; Ubuntu 24.04 armhf, pinned by SHA-256) into `out/timeclients/<package>/` |
+| `evaluate-heuristics.py` | M5 acceptance: the heuristic stage on every static probe (precision and recall of "likely time32", unknown rate), no change to dynamic verdicts except uClibc-ng >= 1.0.46, uClibc-ng library state, truncation, NTP/GPS clients, DWARF assist; writes `out/heuristics-evaluation.json` |
 | `evaluate-firmware.py` | M3 acceptance: the upgrade pair (synthetic, or real images with `--old`/`--new`) and four extraction bombs built at run time; writes `out/firmware/evaluation.json` |
 
 Python 3.12 or later, standard library only.

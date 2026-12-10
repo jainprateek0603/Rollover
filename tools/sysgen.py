@@ -33,6 +33,7 @@ ABIS = [
     ("ppc64", "arch/powerpc/kernel/syscalls/syscall.tbl", {"common", "64", "nospu"}, 0),
     ("riscv32", "scripts/syscall.tbl", {"common", "32", "riscv", "memfd_secret"}, 0),
     ("riscv64", "scripts/syscall.tbl", {"common", "64", "riscv", "rlimit", "memfd_secret"}, 0),
+    # arch/arm64/tools/syscall_64.tbl is a symbolic link to scripts/syscall.tbl.
     ("aarch64", "scripts/syscall.tbl",
      {"common", "64", "renameat", "rlimit", "memfd_secret"}, 0),
 ]

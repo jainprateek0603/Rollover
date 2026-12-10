@@ -13,15 +13,19 @@ needing source code:
 | GPS week number (10-bit) rolls over | 2038-11-21 00:00:00 GPS time |
 | Unsigned 32-bit seconds overflow | 2106-02-07 06:28:15 |
 
-> **Status: v0.4 (milestone M4, dynamic confirmation).** Scans a firmware image (unpacked
+> **Status: v0.5 (milestone M5, heuristics).** Scans a firmware image (unpacked
 > with unblob in a bubblewrap sandbox), a root file system directory or a single ELF
 > file: C library and ABI detection, per-object time ABI, the dynamic linking graph with
 > mixed-ABI findings, kernel, file systems, time-zone data and known-bad component
 > versions; JSON, HTML, text and SARIF output, suppressions, and a diff of two reports.
 > `rollover confirm` runs the image's own tools under QEMU user mode in a sandbox with a
 > shifted wall clock (epoch, clock, file-time, NTP-era and binary probes) and feeds the
-> results back into a scan. Next: heuristics for static binaries (v0.5), see
-> [docs/PLAN.md](docs/PLAN.md).
+> results back into a scan. A heuristic stage (Capstone, only in `rollover-heur`) reads
+> static binaries (syscall-number scan, C library markers, symbol-level calls), decides
+> uClibc-ng's `UCLIBC_USE_TIME64` state, flags 32-bit truncations of `time()` in 64-bit
+> code, NTP clients without era handling and GPS time consumers, and uses DWARF to judge
+> mixed-ABI library edges (`--no-heuristics` turns it off). Next: hardening and release
+> (v1.0), see [docs/PLAN.md](docs/PLAN.md).
 > Progress: [docs/STATUS.md](docs/STATUS.md).
 
 ## Why
@@ -179,13 +183,16 @@ Markdown output.
 - Time stored in the program's own 32-bit fields, file formats or network protocols.
 - Code reached only through `dlopen` or `LD_PRELOAD`, and environment-dependent library
   search (`LD_LIBRARY_PATH`, `$PLATFORM`, relative search paths).
-- Whether an interface between a time32 and a time64 object passes time types at all
-  (needs debug information; RO-LIB-002 has low confidence for that reason).
-- Static binaries without a recognised runtime (reported as not analysable until the
-  heuristics milestone; Go binaries are recognised from their build information).
-- Whether a uClibc-ng 1.0.46 or later library was built with `UCLIBC_USE_TIME64`
-  (reported as unknown by `scan`; the `epoch` probe of `confirm` answers it for the
-  root's `date`).
+- Whether an interface between a time32 and a time64 object passes time types at all,
+  unless the library has DWARF debug information (RO-LIB-002 has low confidence
+  otherwise).
+- Many static binaries: the heuristics decide only where the evidence is clear (on the
+  corpus about half of the static probes stay unknown, for example every stripped
+  static glibc >= 2.31 binary, which contains both time code paths; see
+  [docs/STATUS.md](docs/STATUS.md) for the measured rates).
+- The `UCLIBC_USE_TIME64` state of uClibc-ng builds whose `difftime` and system calls
+  do not show it (reported as unknown; the `epoch` probe of `confirm` answers it for
+  the root's `date`).
 - RTOS and bare-metal firmware, and GPS receiver firmware on separate chips.
 - Encrypted or vendor-specific images unblob cannot unpack (reported as unknown chunks
   and extraction problems), and file-system images stored as files inside a root.
@@ -199,7 +206,7 @@ Markdown output.
 | v0.2 | linking graph and mixed-ABI findings, HTML report, suppressions |
 | v0.3 | firmware images (sandboxed unblob), kernel, file systems, time-zone data, known-bad components |
 | v0.4 | sandboxed confirmation under QEMU with a shifted clock, NTP era probe (done) |
-| v0.5 | static-binary heuristics, NTP and GPS analysis |
+| v0.5 | static-binary heuristics, uClibc-ng state, truncation, NTP and GPS analysis, DWARF assist (done) |
 | v1.0 | hardening and release |
 
 ## Documentation
