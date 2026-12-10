@@ -1,136 +1,147 @@
 # Status
 
-Last updated: 2026-12-09, end of milestone **M3 - Firmware images (v0.3)** (branch
-`m3-firmware-images`).
+Last updated: 2026-12-10, end of milestone **M4 - Dynamic confirmation (v0.4)** (branch
+`m4-dynamic-confirmation`).
 
-## Done in M3
+## Done in M4
 
-- **`rollover-sandbox`** (decision D7: bubblewrap plus `prlimit`): user, IPC, PID,
-  network, UTS and cgroup namespaces; uid/gid 65534; no capabilities; new session;
-  minimal read-only host view (`/usr`, `/bin`, `/sbin`, `/lib*`, `/etc/ld.so.cache`,
-  `/etc/alternatives`, the tool's installation); read-only sandbox root; one writable
-  work directory; size-limited `/tmp`; cleared environment; per-process rlimits
-  (`FSIZE`, `NOFILE`, `CPU`, `AS`, `NPROC`); a watchdog for wall-clock time, output size
-  and entry count that kills the sandbox. `Sandbox::new` runs a test sandbox and fails
-  when it cannot be created; the CLI then refuses to unpack (exit status 3).
-- **`rollover-unpack`**: unblob 26.11.26 in the sandbox; chunk report parsing (chunks,
-  unknown stretches, problems, nested extraction reports); extraction status
-  `complete | partial | failed | limit`; root-file-system discovery that never follows
-  symlinks; kernel banners and embedded configurations outside the roots; superblocks at
-  chunk offsets; extracted files made readable by the owner; unblob's
-  `<file>_extract` directories inside the chosen root moved aside.
-- **`rollover-image`**: kernel banner and compiler triplet, `IKCFG_ST` configuration
-  (1 MiB cap), ext2/3/4, XFS, SquashFS superblocks, TZif version, BusyBox banner and
-  applet table, gpsd and mke2fs version strings. Real-tool tests against mkfs.ext4,
-  mkfs.xfs, mksquashfs and the host's busybox, mke2fs and gpsd.
-- **Rules** RO-KRN-003, RO-FS-001..004, RO-TZ-001, RO-NTP-001, RO-GPS-002 (now Medium
-  confidence), with failure mode, remediation and limits; RO-KRN-001/002 also from
-  banners of known word size. KB `[[component]]` facts (KB 2026.12.2).
-- **CLI**: images as `scan` input, `--rootfs`, `--work-dir`, `rollover unpack`,
-  `rollover diff`, `--format sarif`, `[unpack]` in `rollover.toml`.
-- **Reports**: `image` section, `input.rootfs`, `system.components`,
-  `system.zoneinfo`; SARIF 2.1.0; diff (`rollover.diff/1`); text/HTML context lines
-  (all sanitised; hostile-name snapshot extended to the new fields).
-- **Fix** (M1 bug found by the acceptance test): distribution baselines compared
-  "21.02.7" against "21.02" numerically and missed OpenWrt 21.02.x; now compared within
-  the series.
-- **Corpus**: `corpus/firmware.py` (synthetic OpenWrt-like images),
-  `corpus/evaluate-firmware.py` (upgrade pair + four bombs); CI job `unpack`; fuzz target
-  `image_facts`.
-- Docs: ARCHITECTURE (status, crates, 10, 11, 13.1, D7), THREAT-MODEL (T9, T13, sandbox
-  table), RESEARCH 11, RULES, README, CHANGELOG, corpus README. Version `0.3.0`.
-- Tests: 130 Rust tests (70 at the end of M2), all passing with
-  `ROLLOVER_REQUIRE_SANDBOX=1 ROLLOVER_REQUIRE_UNBLOB=1`.
+- **Spike first** ([SPIKE-QEMU-TIME.md](SPIKE-QEMU-TIME.md)): qemu-user 8.2.2
+  (Ubuntu 24.04, dynamically linked), host-side shim
+  [`shim/rollover-timeshim.c`](../shim/rollover-timeshim.c), guest probe
+  [`corpus/spike/timepaths.c`](../corpus/spike/timepaths.c) run by
+  [`corpus/spike/run.py`](../corpus/spike/run.py) in bubblewrap, on 14 builds (arm,
+  i386, mips32 LE/BE; glibc 2.39, musl 1.2.5/1.1.24, uClibc-ng 1.0.50/1.0.43; 32- and
+  64-bit `time_t`), each without the shim, before and after 2038. Covered: every guest
+  `time`, `gettimeofday`, `clock_gettime`(64), `adjtimex`/`clock_adjtime` read, clock
+  set (`settimeofday`, `clock_settime`, `ADJ_SETOFFSET`), slews, absolute
+  `timerfd_settime`/`timer_settime`. Not covered: absolute `clock_nanosleep` (14/14
+  blocked), glibc absolute futex waits (8/8 blocked), message-queue deadlines, kernel
+  "now" file times (14/14 host time). **Decision D8 accepted**; full-system fallback
+  documented, not built.
+- **Execution sandbox** (`rollover-sandbox`): classic-BPF seccomp deny-list passed to
+  bubblewrap (`--seccomp FD`; x86-64 and AArch64), `setpriv` to uid 65534 outside when
+  running as root (process limit then applies), separate stderr, working directory per
+  job. `Confirmer::new` refuses unless a test run with all settings succeeds and
+  `date -u -s @now` inside fails.
+- **`rollover-emu`** (new crate): QEMU chosen from the ELF header, root copied without
+  following links, tool lookup inside the root (BusyBox applets), shim embedded at build
+  time, probes `epoch`, `clock`, `filetime`, `ntp`, `bin:PATH` (each with a control run
+  before the rollover), fake NTP server in era 1 (`rollover __ntp-serve`, inside the
+  sandbox on port 12300), `-strace` parsing (time32/time64 counts, `Unknown syscall 4xx`
+  mapped), shim log parsing.
+- **CLI**: `rollover confirm ROOTFS --probe ... [--at] [--qemu-dir] [--timeout]
+  [--format text|json] [-o]` (exit 1 on a failed probe, 3 without sandbox or shim);
+  `rollover scan --evidence FILE` merges results (RO-DYN finding for a failure,
+  `dynamic` evidence for a pass, `report.dynamic`). Schema `rollover.confirm/1`; report
+  schema regenerated.
+- **Rules** RO-DYN-001..005 with failure mode, remediation and limits.
+- **Clock protection** (THREAT-MODEL T15, after the incident below): the shim answers
+  every clock set and adjust call itself (also `adjtimex` reads) and never forwards them;
+  the filter denies `settimeofday`, `clock_settime`, `adjtimex`, `clock_adjtime`.
+- **Escape test suite** (`crates/rollover-emu/tests/escape.rs`, 8 tests): host files
+  (canary, `/etc/shadow`, `/etc/hostname`, `/root`, `/proc/1/root`, `..`), writes
+  outside the root, network (host loopback listener, internet TCP and UDP), `unshare`,
+  `mount`, `chroot`, `ptrace`, fork bomb, guest clock changes under QEMU and natively.
+  The same guest program run under qemu-user without the sandbox reads the canary and
+  `/etc/shadow` (control).
+- **Corpus**: `corpus/dynprobe/minibox.c` (date/touch/stat/ntpd, era-aware and naive NTP
+  client), `corpus/fetch-busybox.py` (Ubuntu 22.04/24.04 static BusyBox, armhf and
+  i386, pinned SHA-256), `corpus/evaluate-dynamic.py`; CI job `confirm`; fuzz target
+  `confirm_logs`.
+- Docs: ARCHITECTURE (status, crates, 11, 12, new 12.1, D8), THREAT-MODEL (T8, T10, T11,
+  new T15, confirm sandbox as built), RULES, rule reference, RESEARCH (4, 2.3, 12),
+  README, corpus README, CHANGELOG. Version `0.4.0`. `main` (d1a32ca) merged into the
+  branch (a rebase needs a force push, which this session's tool policy refused).
 
-## Acceptance criteria (PLAN.md M3)
+## Incident during the spike
+
+Twice the guest probe ran as root under qemu-user outside a sandbox; its
+`settimeofday`/`clock_settime` calls set this machine's clock (to 2033, then
+2036-07-18), which broke TLS to remote services and ended the session twice. Fixed by:
+the probe sets the clock only with `--set` (passed only inside bubblewrap), the shim
+never forwards clock changes, the seccomp filter denies them, `confirm` checks before
+running, and tests cover both paths (THREAT-MODEL T15). The host clock was checked with
+`date -u` after the probe batches since.
+
+## Acceptance criteria (PLAN.md M4)
 
 | Criterion | Result |
 |---|---|
-| OpenWrt 21.02 vs 22.03 images of the same 32-bit target show time32 musl userland -> time64 | **met on synthetic images, not yet on real OpenWrt images.** `downloads.openwrt.org` is blocked by this environment's network policy (proxy 403; also no mirror reachable), so the real images could not be fetched. Stand-ins built by `corpus/firmware.py` (OpenWrt layout: uImage + LZMA, SquashFS root, ext4 data; armv7, musl 1.1.24 from Bootlin 2020.02-2 vs musl 1.2.5 from Bootlin 2024.05-1; corpus probes plus BusyBox/gpsd/mke2fs stand-ins). Result: old image musl without time64 entry points, RO-LIB-001, RO-BASE-001 (openwrt 21.02.7), time32 9 / time64 0 of 14 objects; new image musl with time64, no RO-LIB-001, time32 1 / time64 8; `rollover diff`: 8 objects time32 -> time64, 15 findings removed (RO-ABI-001 5 -> 0, RO-LIB-001, RO-BASE-001, RO-KRN-002, RO-FS-001, RO-FS-004, RO-GPS-002, RO-TZ-001 ...), kernels 5.4.238 -> 5.10.176 from the banners. The remaining time32 object in 22.03 is the `dlsym` probe (M1 behaviour). |
-| Extraction-bomb samples stay inside limits | **met.** Limits 64 MiB output, 5,000 entries, 32 MiB per file, 300 s. gzip of 2 GiB zeros: `partial` (7z killed by SIGXFSZ, reported), 33.6 MB written, largest file 32 MiB, 3.4 s. SquashFS with a 1 GiB sparse file: `partial`, 7 KB written. SquashFS with 20,200 entries: `limit` after 5,474 entries, 1.8 s. 20 nested gzip layers: `complete`, depth limit 10, 24 entries. Plus Rust tests: malicious symlinks (absolute, escaping, loops) never leave the extraction directory; wall-clock limit kills every process in the sandbox. |
-
-To finish the first criterion: in an environment that can reach downloads.openwrt.org,
-run `python3 corpus/openwrt.py --require`. It takes the `armvirt/32` root file system
-images of 21.02.7 and 22.03.5 named in each release's `sha256sums`, checks their SHA-256
-and runs `corpus/evaluate-firmware.py` on them (images stay in the git-ignored
-`corpus/out/openwrt/`). Here it prints "skipped" (proxy 403). Neither the file-name
-selection nor the result on real images has been verified, because the host was never
-reachable from this session.
-
-M1/M2 criteria re-checked on the CI corpus subset (7 toolchains, 791 objects): all 9
-evaluation criteria ok, precision/recall 1.0. Perf: synthetic tree in 1.7 s with 4 jobs.
+| Probes give the expected pass/fail for corpus binaries on arm, mips and i386 for each libc / `_TIME_BITS` combination | **met: 82 probe results, 0 mismatches** (`corpus/evaluate-dynamic.py`). 14 builds x {epoch, clock, filetime, ntp} + 14 naive-NTP builds: 64-bit `time_t` pass epoch/clock/filetime, 32-bit fail (glibc: `invalid date` / `EOVERFLOW`; musl 1.1.24 and uClibc-ng 1.0.43: clock wraps to -2147483626); era-aware NTP passes 14/14; naive NTP fails with 64-bit `time_t` (sets -2208902400 = 1900) and passes by wrap-around with 32-bit. uClibc-ng 1.0.50 time64 (Bootlin 2024.05-1, armv7 and mips32el): control runs fail because the C library returns nanoseconds in the upper half of `tv_sec` (spike finding), so clock, filetime and naive NTP are `inconclusive` as expected; epoch passes. Real BusyBox: Ubuntu 22.04 armhf, 22.04 i386, 24.04 i386 fail epoch/clock/filetime; Ubuntu 24.04 armhf (64-bit `time_t`) passes epoch and clock and fails filetime because its `stat -c %Y` prints the stored 2147483700 as -2147483596 (`date -r` reads it correctly). Evidence merge: a failed epoch probe becomes RO-DYN-001 in `rollover scan --evidence`. Average 0.44 s per probe (max 0.85 s). |
+| The sandbox escape suite passes | **met**: 8/8 escape tests and 14/14 sandbox tests with `ROLLOVER_REQUIRE_SANDBOX=1`, as root; seccomp tests compare against a run without the filter (where `unshare` and `ptrace` work). |
+| The spike report lists covered and uncovered QEMU paths | **met**: [SPIKE-QEMU-TIME.md](SPIKE-QEMU-TIME.md), with QEMU source references, per-build tables and the decision. |
 
 ## Local CI results
 
 GitHub Actions still cannot start jobs (account billing). Every job of
-`.github/workflows/ci.yml`, including the new `unpack` job, was run locally on
-2026-12-09 on commit cf77afc (later commits change only docs), Ubuntu 24.04 container
+`.github/workflows/ci.yml`, including the new `confirm` job, was run locally on
+2026-12-10 on commit 058d9c6 (956151c then fixed the shim-log parser bug the `confirm_logs`
+fuzz target found, and `rollover-emu` tests, clippy, fmt and that fuzz target were rerun on
+it; later commits change only docs), Ubuntu 24.04 container
 (running as root), 4 CPUs, Rust 1.97 stable, 1.85, nightly; `RUSTFLAGS=-D warnings`.
 
 | CI job | Command(s) | Result |
 |---|---|---|
 | fmt | `cargo fmt --all --check` | pass |
 | clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` | pass |
-| test | `cargo test --workspace --locked`; `cargo run --locked -p rollover-cli -- --version`; `python3 tools/check-deps.py` | pass: 130 tests; `rollover 0.3.0`; dependency rules ok (10 crates) |
+| test | `cargo test --workspace --locked`; `cargo run --locked -p rollover-cli -- --version`; `python3 tools/check-deps.py` | pass: 159 tests; `rollover 0.4.0`; dependency rules ok (11 crates) |
 | msrv | `cargo +1.85 check --workspace --all-targets --locked` | pass |
-| deny | `cargo deny --locked check advisories bans licenses sources` (0.22.3) | pass (warnings: duplicate `syn`, `winnow`, as in M2) |
-| audit | `cargo audit --deny warnings` (0.23.0, 1,630 advisories) | pass, 81 crates |
-| corpus | `gen-expected.py --check`; `build.py` for the CI subset (ubuntu armhf/i686/x86_64 glibc, x86_64 musl, Bootlin armv7 musl, mips32el uClibc-ng new/old); `verify.py`; release build; `evaluate.py`; `cargo test -p rollover-elf --test corpus` | pass: 0 mismatches; all 9 criteria ok; corpus test ok |
+| deny | `cargo deny --locked check advisories bans licenses sources` (0.22.3) | pass (duplicate-version warnings as in M3) |
+| audit | `cargo audit --deny warnings` (0.23.0, 1,640 advisories) | pass, 82 crates |
+| corpus | `gen-expected.py --check`; `build.py` for the CI subset; `verify.py`; release build; `evaluate.py`; `cargo test -p rollover-elf --test corpus` | pass: 1,228 objects checked, 0 mismatches (all 12 built toolchains); all 9 criteria ok, precision/recall 1.0; corpus test ok |
 | kb-reproducible | `python3 tools/kbgen.py -o OUT`; `diff -u data/time-symbols.toml OUT` | pass |
-| perf | `synth-tree`; `rollover scan --jobs 4` | pass: 1,780 ms (limit 10,000) |
-| fuzz | `cargo +nightly fuzz run -O T -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10` | pass, no crash: elf_facts 1.62 M runs, dynamic_segment 3.50 M, saferoot_resolver 2.04 M, loader_config 0.82 M, image_facts 1.55 M |
-| unpack (new) | `ROLLOVER_REQUIRE_SANDBOX=1 ROLLOVER_REQUIRE_UNBLOB=1 cargo test --locked -p rollover-sandbox -p rollover-image -p rollover-unpack -p rollover-cli`; `corpus/firmware.py`; `corpus/evaluate-firmware.py` | pass: all tests run (none skipped); M3 criteria all met (synthetic images) |
+| perf | `synth-tree`; `rollover scan --jobs 4` | pass: 2,287 ms and 2,262 ms (limit 10,000) |
+| fuzz | `cargo +nightly fuzz run -O T -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10` | pass after the fix: elf_facts 1.80 M runs, dynamic_segment 3.26 M, saferoot_resolver 2.12 M, loader_config 0.72 M, image_facts 2.07 M, confirm_logs 1.49 M (the first confirm_logs run crashed on `rollover-shim pid=N` without an event: empty kind; fixed in 956151c, regression line added to the unit test) |
+| unpack | `ROLLOVER_REQUIRE_SANDBOX=1 ROLLOVER_REQUIRE_UNBLOB=1 cargo test --locked -p rollover-sandbox -p rollover-image -p rollover-unpack -p rollover-cli`; `corpus/firmware.py`; `corpus/evaluate-firmware.py` | pass: 70 tests, none skipped; M3 criteria all met (synthetic images; bombs inside limits) |
+| confirm (new) | `cc -Wall -Wextra -Werror` on the shim; `ROLLOVER_REQUIRE_SANDBOX=1 cargo test --locked -p rollover-sandbox -p rollover-emu -p rollover-cli`; `fetch-toolchains.py`; `fetch-busybox.py`; release build; `corpus/evaluate-dynamic.py`; `corpus/spike/run.py` | pass: shim builds warning-free; 52 tests (8 escape, 14 sandbox, 12 CLI, ...); 82 probe results, 0 mismatches; spike 42 runs, tables in SPIKE-QEMU-TIME.md |
 
-The sandbox tests were also run as an unprivileged user (uid 65534, `setpriv`): 12/12
-pass, including the process limit that the kernel does not apply to root.
+All runs were as root, so `drop_root` and the setuid-free `setpriv` path were exercised;
+the host clock (`date -u`) was unchanged after every batch.
 
 ## Environment notes for this session
 
-- unblob 26.11.26 from PyPI in a venv; extractors from Ubuntu packages. Installing the
-  sasquatch `.deb` and building sasquatch or BusyBox from source were refused by this
-  session's tool policy, so `tools/sasquatch-compat.sh` (unsquashfs wrapper, standard
-  little-endian SquashFS 4 only) stood in for sasquatch, and BusyBox/gpsd/mke2fs in the
-  test images are stand-ins (`corpus/firmware/*.c`) reproducing the version strings.
-  The parsers were checked against real Ubuntu busybox 1.36.1, mke2fs 1.47.0 and gpsd
-  3.25 binaries (`crates/rollover-image/tests/real_tools.rs`).
-- The CI `unpack` job sets `kernel.apparmor_restrict_unprivileged_userns=0` for
-  bubblewrap on Ubuntu 24.04 runners; not verified on a runner (Actions unavailable).
+- qemu-user 1:8.2.2+ds-0ubuntu1.20, bubblewrap 0.9.0, cross compilers and unblob as in
+  M3; Bootlin toolchains fetched with their pinned checksums. `downloads.openwrt.org`
+  and `deb.debian.org` are blocked; Ubuntu archive and ports mirrors are reachable.
+- The Ubuntu BusyBox builds have no `ntpd` applet, so the `ntp` probe was evaluated on
+  the corpus `minibox` only.
+- The machine rebooted once during the local CI run; the interrupted jobs were rerun.
 
 ## Open issues
 
-1. **Real OpenWrt images not tested** (network policy, see above); likewise real vendor
-   images and sasquatch's vendor SquashFS variants.
-2. **One root per run**: `--rootfs` takes one directory; the design's repeated
-   `--rootfs` is not built. Further roots are listed and named in RO-META-002.
-3. **Watchdog limits are polled** (100 ms): a fast writer overshoots by one interval
-   (observed: 5,474 entries for a 5,000 limit). Directories an extractor makes
-   unreadable during extraction are not counted until fixed afterwards.
-4. **No seccomp filter** in the unpack sandbox (planned with the M4 execution sandbox);
-   `RLIMIT_NPROC` has no effect when Rollover runs as root.
-5. **Kernel word size** needs an embedded configuration or a compiler triplet in the
-   banner; otherwise RO-KRN-001/002 are not evaluated for that kernel (noted in
-   RO-META-002). RO-KRN-003 needs `CONFIG_IKCONFIG`, which most vendor kernels lack.
-6. **Component versions** come from strings (gpsd and mke2fs Medium confidence);
-   backported fixes are invisible. Only BusyBox, gpsd and e2fsprogs are recognised.
-7. **File systems inside a root** (image files stored in the root) are not parsed; JFFS2,
-   FAT, exFAT only from unblob handler names (unblob has no XFS or exFAT handler; XFS is
-   found by probing unknown stretches).
-8. `corpus/firmware.py` images are not byte-reproducible (tool timestamps); the
-   evaluation does not depend on their hashes.
-9. From M2, still open: scope model (no interposition), glibc default directories
-   approximated, RO-LIB-002 pairs only Time32/Time64; musl version not reported (the
-   synthetic images show "musl ?"); uClibc-ng time64 pair missing from the corpus;
-   `loader_config` and now `image_facts` need their 1-hour fuzz runs before v1.0.
+1. **Real OpenWrt images not tested** (M3 open issue 1; network policy), and the `ntp`
+   probe has not run against a real BusyBox `ntpd` (no build with that applet
+   available here): BusyBox before 1.37.0 is expected to fail it (RESEARCH 8).
+2. **Uncovered QEMU paths**: absolute `clock_nanosleep`/futex/message-queue deadlines
+   and kernel timestamps are not shifted; programs that wait on absolute
+   `CLOCK_REALTIME` deadlines hang until the wall-clock limit (`inconclusive`).
+   Full-system emulation is not built.
+3. **Probe tools**: only `date`, `touch`, `stat`, `ntpd` with BusyBox/coreutils syntax;
+   `ntpd` must accept `-p HOST:PORT` (BusyBox does); other NTP clients (ntpclient,
+   chrony, systemd-timesyncd) are not supported. Probes run the root's tools, not every
+   object; dynamic evidence attaches to the probed program only.
+4. **Dynamic evidence can be forged** by hostile firmware (outputs and logs come from
+   inside the sandbox; T8); a pass never removes a static finding.
+5. **Execution sandbox needs x86-64 or AArch64 hosts** (seccomp tables) and a
+   dynamically linked QEMU for clock-shift probes; `RLIMIT_AS` is 8 GiB because QEMU
+   reserves 4 GiB for 32-bit guests.
+6. **uClibc-ng 1.0.50 time64 toolchains** used by the corpus return wrong times (C
+   library issue with 4.19 kernel headers, measured under QEMU only, not on hardware).
+7. The M3 open issues 2-9 remain (one root per run, polled watchdog, no seccomp in the
+   unpack sandbox, kernel word size, component versions from strings, file systems
+   inside a root, non-reproducible synthetic images, M2 leftovers); `loader_config`,
+   `image_facts` and now `confirm_logs` need their 1-hour fuzz runs before v1.0.
 
 ## Next step
 
-Merge `m3-firmware-images` into `main` (on the local results above while Actions cannot
-start jobs), then start **M4 - Dynamic confirmation (v0.4)** on branch
-`m4-dynamic-confirmation` in a fresh session from `main`: first the one-week spike
-(PLAN M4 step 1: which guest time syscalls QEMU user mode serves through interposable
-host libc calls, measured with a shim; go/no-go between the host-side shim, D8, and
-full-system emulation), then the execution sandbox built on `rollover-sandbox` (add the
-seccomp deny-list and the settings of THREAT-MODEL "Sandbox specification (v2)"), the
-qemu runner, probes (epoch, clock, filetime, ntp, bin), fake NTP server, strace parsing,
-evidence merge and RO-DYN-001..005. If network access allows, close open issue 1 first
-by running `python3 corpus/openwrt.py --require`.
+Merge `m4-dynamic-confirmation` into `main` (on the local results above while Actions
+cannot start jobs), then start **M5 - Heuristics (v0.5)** on branch `m5-heuristics` in a
+fresh session from `main` (docs/PLAN.md M5): static libc fingerprints, the Capstone
+syscall-number scan for ARM, MIPS, i386, PPC and RISC-V (in the new `rollover-heur`
+crate, D9), uClibc-ng library state (research item 2; the M4 finding about uClibc-ng
+1.0.50 time64 with old kernel headers belongs here), the truncation detector for x86-64
+and AArch64, NTP constants (RO-NTP-002), GPS consumers (RO-GPS-001) and the DWARF assist
+for RO-LIB-002. Done when static corpus probes reach precision >= 0.95 for "likely
+time32" with the unknown rate reported and no Tier 1 regression. If network access
+allows, first close open issue 1 (real OpenWrt images with `corpus/openwrt.py`, and a
+BusyBox with `ntpd` for the `ntp` probe).

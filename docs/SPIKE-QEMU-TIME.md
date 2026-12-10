@@ -61,7 +61,7 @@ uClibc-ng 1.0.43 return the wrapped 1901 value; all time64 builds show the virtu
 | Guest path | QEMU 8.2.2 implementation | Measured (pre2038) | Effect |
 |---|---|---|---|
 | `clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME)` | `safe_clock_nanosleep` (12625, 12649): raw system call | blocked in 14/14 (a deadline 1 s in the guest's past is about 11 years ahead on the host) | waits until the host reaches the deadline |
-| futex waits with absolute `CLOCK_REALTIME` deadline (`pthread_cond_timedwait`, `sem_timedwait`) | `safe_futex` (7722-7734): raw system call | glibc: blocked 8/8; musl: expired 3/3 (musl converts the deadline to a relative timeout with `clock_gettime`); uClibc-ng: cond expired 3/3, `sem_timedwait` blocked on mips32el 1.0.50 | glibc programs with timed waits hang or wait for the wrong time |
+| futex waits with absolute `CLOCK_REALTIME` deadline (`pthread_cond_timedwait`, `sem_timedwait`) | `safe_futex` (7722-7734): raw system call | glibc: blocked 8/8; musl: expired 3/3 (musl converts the deadline to a relative timeout with `clock_gettime`); uClibc-ng 1.0.43: expired; uClibc-ng 1.0.50 time64: not meaningful (its clock reads are wrong, below; `sem_timedwait` on mips32el blocked in the first run and expired in the second) | glibc programs with timed waits hang or wait for the wrong time |
 | `mq_timedsend`, `mq_timedreceive`, `semtimedop`, `ppoll`, `pselect6` | `safe_*` raw system calls (12834-12910, 4098, 1542, 1326) | not measured (`semtimedop`, `ppoll`, `pselect6` take relative timeouts and need no shift) | absolute message-queue deadlines are not shifted |
 | file times set to "now" (`utimensat` with `NULL`/`UTIME_NOW`, writes, file creation) | `sys_utimensat` is a raw `_syscall4` (465); other timestamps come from the host kernel | host time in 14/14 | new files carry real host time |
 | file times set explicitly | `sys_utimensat` with the guest's value | 2147483700 stored and read back by all 6 time64 builds; all 8 time32 builds read back a wrapped value | no shift needed; this is what the `filetime` probe tests |
@@ -108,7 +108,10 @@ the uncovered paths; it is not part of v0.4.
 
 ## Full results
 
-`python3 corpus/spike/run.py` on 2026-12-10 (Ubuntu 24.04 container, x86-64 host). Cells
+`python3 corpus/spike/run.py` on 2026-12-10 (Ubuntu 24.04 container, x86-64 host), rerun
+with the final shim of v0.4 (which answers `adjtimex` reads itself instead of passing
+them to the kernel, THREAT-MODEL T15); the verdicts match the first run except the
+uClibc-ng 1.0.50 cell noted above and timing-dependent cells after 2038. Cells
 are the verdict per guest path: `virtual` (within 30 s of the virtual time), `truncated`
 (virtual time minus 2^32), `host (value)`, `stored`/`wrapped (value)` for the explicit file
 time, `expired`/`blocked` for absolute deadlines (killed after 3 s), and the return code
@@ -145,11 +148,11 @@ mips32-glibc time64 (t64), armv7-musl 1.1.24 (t32), mips32el-uClibc-ng 1.0.43 (t
 | `abs_cond_timedwait` | expired | expired | expired | expired | expired | expired | expired | expired | expired | expired | expired | expired | expired | expired |
 | `abs_timerfd` | expired | expired | expired | expired | expired | expired | expired | blocked | expired | blocked | expired | expired | expired | expired |
 | `set_settimeofday` | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 |
-| `after_settimeofday` | host (1796911845) | host (1796911864) | host (1796911877) | host (1796911890) | host (1796911909) | host (1796911922) | host (1796911940) | host (garbage) | host (1796911949) | host (garbage) | host (1796911958) | host (1796911970) | host (1796911989) | host (1796911997) |
+| `after_settimeofday` | host (1796918505) | host (1796918524) | host (1796918534) | host (1796918547) | host (1796918566) | host (1796918579) | host (1796918597) | host (garbage) | host (1796918605) | host (garbage) | host (1796918612) | host (1796918625) | host (1796918644) | host (1796918651) |
 | `set_clock_settime` | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 |
-| `after_clock_settime` | host (1796911845) | host (1796911864) | host (1796911877) | host (1796911890) | host (1796911909) | host (1796911922) | host (1796911940) | host (garbage) | host (1796911949) | host (garbage) | host (1796911958) | host (1796911970) | host (1796911989) | host (1796911997) |
+| `after_clock_settime` | host (1796918505) | host (1796918524) | host (1796918534) | host (1796918547) | host (1796918566) | host (1796918579) | host (1796918597) | host (garbage) | host (1796918605) | host (garbage) | host (1796918612) | host (1796918625) | host (1796918644) | host (1796918651) |
 | `set_adjtimex_setoffset` | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 |
-| `after_adjtimex` | host (1796911845) | host (1796911864) | host (1796911877) | host (1796911890) | host (1796911909) | host (1796911922) | host (1796911940) | host (garbage) | host (1796911949) | host (garbage) | host (1796911958) | host (1796911970) | host (1796911989) | host (1796911997) |
+| `after_adjtimex` | host (1796918505) | host (1796918524) | host (1796918534) | host (1796918547) | host (1796918566) | host (1796918579) | host (1796918597) | host (garbage) | host (1796918605) | host (garbage) | host (1796918612) | host (1796918625) | host (1796918644) | host (1796918651) |
 | `slew_adjtimex` | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 | r=-1 errno=1 |
 
 ### `pre2038`
@@ -168,9 +171,9 @@ mips32-glibc time64 (t64), armv7-musl 1.1.24 (t32), mips32el-uClibc-ng 1.0.43 (t
 | `sys_clock_gettime64` | virtual | virtual | virtual | virtual | - | - | virtual | - | virtual | - | - | - | virtual | - |
 | `libc_adjtimex_read` | virtual | virtual | virtual | virtual | virtual | virtual | virtual | host (garbage) | virtual | host (garbage) | virtual | virtual | virtual | virtual |
 | `file_explicit` | stored | wrapped (-2147483596) | wrapped (-2147483596) | stored | wrapped (-2147483596) | stored | stored | wrapped (0) | stored | wrapped (0) | wrapped (-2147483596) | stored | wrapped (-2147483596) | wrapped (-2147483596) |
-| `file_now` | host (1796911845) | host (1796911864) | host (1796911877) | host (1796911890) | host (1796911909) | host (1796911922) | host (1796911940) | host (1796911948) | host (1796911949) | host (1796911957) | host (1796911958) | host (1796911971) | host (1796911989) | host (1796911997) |
+| `file_now` | host (1796918505) | host (1796918524) | host (1796918534) | host (1796918547) | host (1796918566) | host (1796918579) | host (1796918597) | host (1796918604) | host (1796918605) | host (1796918611) | host (1796918612) | host (1796918625) | host (1796918644) | host (1796918651) |
 | `abs_clock_nanosleep` | blocked | blocked | blocked | blocked | blocked | blocked | blocked | blocked | blocked | blocked | blocked | blocked | blocked | blocked |
-| `abs_sem_timedwait` | blocked | blocked | blocked | blocked | blocked | blocked | expired | expired | expired | blocked | blocked | blocked | expired | expired |
+| `abs_sem_timedwait` | blocked | blocked | blocked | blocked | blocked | blocked | expired | expired | expired | expired | blocked | blocked | expired | expired |
 | `abs_cond_timedwait` | blocked | blocked | blocked | blocked | blocked | blocked | expired | expired | expired | expired | blocked | blocked | expired | expired |
 | `abs_timerfd` | expired | expired | expired | expired | expired | expired | expired | blocked | expired | blocked | expired | expired | expired | expired |
 | `set_settimeofday` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
@@ -187,21 +190,21 @@ mips32-glibc time64 (t64), armv7-musl 1.1.24 (t32), mips32el-uClibc-ng 1.0.43 (t
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `sizeof_time_t` | 8 | 4 | 4 | 8 | 4 | 8 | 8 | 8 | 8 | 8 | 4 | 8 | 4 | 4 |
 | `libc_time` | virtual | host (-1) | host (-1) | virtual | host (-1) | virtual | virtual | host (garbage) | virtual | host (garbage) | host (-1) | virtual | truncated | truncated |
-| `libc_gettimeofday` | virtual | host (0) | host (134587200) | virtual | host (0) | virtual | virtual | host (garbage) | virtual | host (garbage) | host (0) | virtual | truncated | truncated |
-| `libc_clock_gettime` | virtual | host (0) | host (134587200) | virtual | host (0) | virtual | virtual | host (garbage) | virtual | host (garbage) | host (0) | virtual | truncated | truncated |
-| `libc_clock_gettime_coarse` | virtual | host (0) | host (134587200) | virtual | host (0) | virtual | virtual | host (garbage) | virtual | host (garbage) | host (0) | virtual | truncated | truncated |
-| `libc_clock_gettime_tai` | virtual | host (0) | host (134587200) | virtual | host (0) | virtual | virtual | host (garbage) | virtual | host (garbage) | host (0) | virtual | truncated | truncated |
+| `libc_gettimeofday` | virtual | host (0) | host (134587264) | virtual | host (0) | virtual | virtual | host (garbage) | virtual | host (garbage) | host (0) | virtual | truncated | truncated |
+| `libc_clock_gettime` | virtual | host (0) | host (134587264) | virtual | host (0) | virtual | virtual | host (garbage) | virtual | host (garbage) | host (0) | virtual | truncated | truncated |
+| `libc_clock_gettime_coarse` | virtual | host (0) | host (134587264) | virtual | host (0) | virtual | virtual | host (garbage) | virtual | host (garbage) | host (0) | virtual | truncated | truncated |
+| `libc_clock_gettime_tai` | virtual | host (0) | host (134587264) | virtual | host (0) | virtual | virtual | host (garbage) | virtual | host (garbage) | host (0) | virtual | truncated | truncated |
 | `sys_time` | - | - | truncated | truncated | - | - | - | - | truncated | truncated | truncated | truncated | - | truncated |
 | `sys_gettimeofday32` | truncated | truncated | truncated | truncated | truncated | truncated | - | truncated | - | truncated | truncated | truncated | truncated | truncated |
 | `sys_clock_gettime32` | truncated | truncated | truncated | truncated | truncated | truncated | - | truncated | - | truncated | truncated | truncated | truncated | truncated |
 | `sys_clock_gettime64` | virtual | virtual | virtual | virtual | - | - | virtual | - | virtual | - | - | - | virtual | - |
 | `libc_adjtimex_read` | virtual | truncated | truncated | virtual | truncated | virtual | virtual | host (garbage) | virtual | host (garbage) | truncated | virtual | truncated | truncated |
 | `file_explicit` | stored | wrapped (-2147483596) | wrapped (-2147483596) | stored | wrapped (-2147483596) | stored | stored | wrapped (0) | stored | wrapped (0) | wrapped (-2147483596) | stored | wrapped (-2147483596) | wrapped (-2147483596) |
-| `file_now` | host (1796911854) | host (1796911873) | host (1796911886) | host (1796911899) | host (1796911918) | host (1796911931) | host (1796911944) | host (1796911948) | host (1796911952) | host (1796911957) | host (1796911967) | host (1796911980) | host (1796911993) | host (1796912000) |
+| `file_now` | host (1796918514) | host (1796918533) | host (1796918543) | host (1796918556) | host (1796918575) | host (1796918588) | host (1796918601) | host (1796918604) | host (1796918608) | host (1796918611) | host (1796918621) | host (1796918634) | host (1796918647) | host (1796918654) |
 | `abs_clock_nanosleep` | blocked | expired | expired | blocked | expired | blocked | blocked | expired | blocked | expired | expired | blocked | expired | expired |
 | `abs_sem_timedwait` | blocked | expired | expired | blocked | expired | blocked | expired | expired | expired | expired | expired | blocked | expired | expired |
 | `abs_cond_timedwait` | blocked | expired | expired | blocked | expired | blocked | expired | expired | expired | expired | expired | blocked | expired | expired |
-| `abs_timerfd` | expired | blocked | blocked | expired | blocked | expired | expired | blocked | expired | blocked | blocked | expired | blocked | blocked |
+| `abs_timerfd` | expired | expired | blocked | expired | blocked | expired | expired | blocked | expired | blocked | blocked | expired | blocked | blocked |
 | `set_settimeofday` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
 | `after_settimeofday` | virtual | virtual | virtual | virtual | virtual | virtual | virtual | host (garbage) | virtual | host (garbage) | virtual | virtual | virtual | virtual |
 | `set_clock_settime` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
