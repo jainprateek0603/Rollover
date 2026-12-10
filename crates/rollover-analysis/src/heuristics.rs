@@ -107,9 +107,14 @@ pub fn object_findings(
         let ntp: Vec<&rollover_model::ConstantHit> = h
             .constants
             .iter()
-            .filter(|c| c.name == "ntp-unix-offset")
+            .filter(|c| c.name == "ntp-unix-offset" || c.name == "ntp-unix-offset-f64")
             .collect();
-        if !ntp.is_empty() && !busybox {
+        let client = kb.ntp_clients.iter().find(|c| {
+            paths
+                .iter()
+                .any(|p| c.paths.iter().any(|q| q.as_bytes() == p.as_slice()))
+        });
+        if !ntp.is_empty() && !busybox && !client.is_some_and(|c| c.era_handling) {
             let mut ev: Vec<Evidence> = h
                 .constants
                 .iter()
@@ -127,7 +132,17 @@ pub fn object_findings(
                     source: format!("{}: {}", k.note, k.source),
                 });
             }
-            out.push(finding("RO-NTP-002", ev));
+            let mut fi = finding("RO-NTP-002", vec![]);
+            if let Some(c) = client {
+                // Known from the client's source to fail in era 1.
+                ev.push(Evidence::Kb {
+                    key: format!("ntp-client:{}", c.key),
+                    source: format!("{}: {}", c.note, c.source),
+                });
+                fi.confidence = Some(rollover_model::Confidence::Medium);
+            }
+            fi.evidence = ev;
+            out.push(fi);
         }
     }
     for c in &kb.time_consumers {

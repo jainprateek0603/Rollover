@@ -36,6 +36,8 @@ fn direct_target(arch: Arch, ins: &Ins) -> Option<u64> {
 }
 
 /// Legacy and time64 functions called directly from code outside those functions.
+/// Legacy calls count from any caller outside the wrappers; time64 calls only from
+/// global functions without a leading underscore (the C library calls them internally).
 pub struct Calls {
     pub legacy: Vec<String>,
     pub time64: Vec<String>,
@@ -152,7 +154,11 @@ pub fn scan(img: &Image<'_>, legacy: &[String], time64: &[String]) -> Calls {
                     out_legacy.insert(n.clone());
                 }
             } else if let Some(n) = time64_addrs.get(&t) {
-                out_time64.insert(n.clone());
+                // C library code calls the time64 functions too (from local functions
+                // and `_`-prefixed internals); only global, unprefixed callers count.
+                if f.global && !f.name.starts_with('_') && !library_code(&f.name) {
+                    out_time64.insert(n.clone());
+                }
             }
         }
         if budget == 0 {

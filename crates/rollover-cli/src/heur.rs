@@ -47,7 +47,14 @@ pub fn engine(kb: &Kb) -> Engine {
         .constants
         .iter()
         .filter(|c| c.group == "ntp")
-        .filter_map(|c| Some((c.key.clone(), u32::try_from(c.value).ok()?)))
+        .map(|c| {
+            let bits = if c.encoding.as_deref() == Some("f64") {
+                (c.value as f64).to_bits()
+            } else {
+                c.value
+            };
+            (c.key.clone(), bits, c.width)
+        })
         .collect();
     Engine::new(Config {
         syscalls,

@@ -67,6 +67,8 @@ pub struct Symbol {
     pub size: u64,
     pub thumb: bool,
     pub func: bool,
+    /// Global or weak binding (not `STB_LOCAL`).
+    pub global: bool,
 }
 
 /// ARM mapping symbol kinds (`$a`, `$t`, `$d`).
@@ -169,6 +171,7 @@ impl<'a> Image<'a> {
                 size: s.st_size,
                 thumb,
                 func,
+                global: s.st_bind() != goblin::elf::sym::STB_LOCAL,
             });
         }
         mapping.sort_by_key(|m| m.0);
@@ -188,6 +191,7 @@ impl<'a> Image<'a> {
                 size: s.st_size,
                 thumb,
                 func,
+                global: true,
             });
         }
         let sections = elf

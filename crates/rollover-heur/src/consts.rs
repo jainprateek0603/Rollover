@@ -10,13 +10,16 @@ use crate::image::{Arch, Image};
 #[derive(Clone, Debug)]
 pub struct Wanted {
     pub name: String,
-    pub value: u32,
+    /// The bit pattern looked for.
+    pub value: u64,
+    /// 4 (also looked for as code-built immediates) or 8 (stored data only).
+    pub width: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hit {
     pub name: String,
-    pub value: u32,
+    pub value: u64,
     pub offset: u64,
     pub how: &'static str,
     pub count: u64,
@@ -211,7 +214,7 @@ fn built(img: &Image<'_>) -> Vec<(u64, u32)> {
 
 pub fn scan(img: &Image<'_>, wanted: &[Wanted]) -> Vec<Hit> {
     let mut hits: BTreeMap<(String, &'static str), Hit> = BTreeMap::new();
-    let mut add = |name: &str, value: u32, offset: u64, how: &'static str| {
+    let mut add = |name: &str, value: u64, offset: u64, how: &'static str| {
         hits.entry((name.to_owned(), how))
             .and_modify(|h| h.count += 1)
             .or_insert(Hit {
@@ -223,10 +226,11 @@ pub fn scan(img: &Image<'_>, wanted: &[Wanted]) -> Vec<Hit> {
             });
     };
     for w in wanted {
-        let bytes = if img.little {
-            w.value.to_le_bytes()
-        } else {
-            w.value.to_be_bytes()
+        let bytes: Vec<u8> = match (w.width, img.little) {
+            (8, true) => w.value.to_le_bytes().to_vec(),
+            (8, false) => w.value.to_be_bytes().to_vec(),
+            (_, true) => (w.value as u32).to_le_bytes().to_vec(),
+            (_, false) => (w.value as u32).to_be_bytes().to_vec(),
         };
         for off in find_all(img.data, &bytes) {
             // Only bytes the program loads count (not section headers or padding).
@@ -237,7 +241,10 @@ pub fn scan(img: &Image<'_>, wanted: &[Wanted]) -> Vec<Hit> {
     }
     let built = built(img);
     for (off, v) in built {
-        for w in wanted.iter().filter(|w| w.value == v) {
+        for w in wanted
+            .iter()
+            .filter(|w| w.width == 4 && w.value == u64::from(v))
+        {
             add(&w.name, w.value, off, "code");
         }
     }

@@ -170,6 +170,17 @@ source = "https://www.rfc-editor.org/rfc/rfc5905 (section 6, figure 4)"
 verified = "2026-12-10"
 
 [[constant]]
+key = "ntp-unix-offset-f64"
+group = "ntp"
+value = 2208988800
+width = 8
+encoding = "f64"
+note = "the NTP-Unix offset as an IEEE 754 double (0x41E07554FD000000), used by clients that convert timestamps in floating point (systemd-timesyncd)"
+research = "1"
+source = "https://github.com/systemd/systemd/blob/v255/src/timesync/timesyncd-manager.c (ntp_ts_to_d, OFFSET_1900_1970)"
+verified = "2026-12-10"
+
+[[constant]]
 key = "ntp-era1-unix"
 group = "ntp"
 value = 2085978496
@@ -202,5 +213,45 @@ key = "ntpd-gpsd-refclock"
 note = "NTP daemon with the GPSD JSON reference clock driver (ntp.org driver 46, NTPsec gpsd)"
 strings = ["GPSD JSON client clock"]
 research = "8"
-source = "https://github.com/ntpsec/ntpsec/blob/master/ntpd/refclock_gpsd.c (DESCRIPTION)"
+source = "https://github.com/ntpsec/ntpsec/blob/NTPsec_1_2_2/ntpd/refclock_gpsd.c (DESCRIPTION)"
+verified = "2026-12-10"
+
+[[time_consumer]]
+key = "ntpd-nmea-refclock"
+note = "NTP daemon with the NMEA GPS reference clock driver (ntp.org driver 20, NTPsec nmea)"
+strings = ["NMEA GPS Clock"]
+research = "8"
+source = "https://github.com/ntpsec/ntpsec/blob/NTPsec_1_2_2/ntpd/refclock_nmea.c (DESCRIPTION)"
+verified = "2026-12-10"
+
+# ---- NTP clients with known era handling (RO-NTP-002) ---------------------------------
+# era_handling  true: the client maps NTP seconds to a full time across 2036 (RO-NTP-002
+#               is not reported); false: read from the source to fail in era 1 (RO-NTP-002
+#               with Medium confidence)
+
+[[ntp_client]]
+key = "chrony"
+note = "chronyd converts NTP seconds around NTP_ERA_SPLIT (a pivot near the build date) when time_t is 64-bit (UTI_Ntp64ToTimespec)"
+paths = ["usr/sbin/chronyd", "sbin/chronyd"]
+era_handling = true
+research = "8"
+source = "https://github.com/mlichvar/chrony/blob/4.5/util.c (UTI_Ntp64ToTimespec)"
+verified = "2026-12-10"
+
+[[ntp_client]]
+key = "openntpd"
+note = "OpenNTPD lfp_to_d() puts seconds <= INT32_MAX into era NTP_ERA + 1 (the RFC 4330 rule); its ntpd is a hard link to ntpctl (Debian/Ubuntu package), so the object is recognised by that path"
+paths = ["usr/sbin/ntpctl"]
+era_handling = true
+research = "8"
+source = "https://github.com/openntpd-portable/openntpd-openbsd/blob/master/src/usr.sbin/ntpd/util.c (lfp_to_d), ntp.h (NTP_ERA)"
+verified = "2026-12-10"
+
+[[ntp_client]]
+key = "systemd-timesyncd"
+note = "systemd-timesyncd (v255, unchanged on main) rejects replies whose 32-bit receive or transmit seconds are below TIME_EPOCH + OFFSET_1900_1970; in NTP era 1 (from 2036-02-07) every reply is below, so synchronisation stops (from the source, not run)"
+paths = ["lib/systemd/systemd-timesyncd", "usr/lib/systemd/systemd-timesyncd"]
+era_handling = false
+research = "8"
+source = "https://github.com/systemd/systemd/blob/v255/src/timesync/timesyncd-manager.c (manager_receive_response)"
 verified = "2026-12-10"

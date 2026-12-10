@@ -438,6 +438,22 @@ struct RawTimeline {
     constant: Vec<ConstantFact>,
     #[serde(default)]
     time_consumer: Vec<TimeConsumer>,
+    #[serde(default)]
+    ntp_client: Vec<NtpClient>,
+}
+
+/// An NTP client whose era handling was read from its source (RO-NTP-002).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NtpClient {
+    pub key: String,
+    pub note: String,
+    /// Paths inside the root file system that identify it.
+    pub paths: Vec<String>,
+    pub era_handling: bool,
+    pub research: String,
+    pub source: String,
+    pub verified: String,
 }
 
 /// A constant the heuristic stage looks for (docs/RESEARCH.md section 1 and 8).
@@ -450,6 +466,9 @@ pub struct ConstantFact {
     pub value: u64,
     /// Width in bytes as stored (4 or 8).
     pub width: u8,
+    /// `int` (default) or `f64` (the value stored as an IEEE 754 double).
+    #[serde(default)]
+    pub encoding: Option<String>,
     pub note: String,
     pub research: String,
     pub source: String,
@@ -583,6 +602,8 @@ pub struct Kb {
     pub constants: Vec<ConstantFact>,
     /// GPS time consumers (RO-GPS-001).
     pub time_consumers: Vec<TimeConsumer>,
+    /// NTP clients with known era handling (RO-NTP-002).
+    pub ntp_clients: Vec<NtpClient>,
     /// Time-related system calls per ABI (data/syscalls.toml).
     pub syscalls: Vec<SyscallTable>,
     pub version: String,
@@ -764,6 +785,11 @@ impl Kb {
             if !["ntp", "gps"].contains(&c.group.as_str()) {
                 return err(format!("{what}: group must be ntp or gps"));
             }
+            match (c.encoding.as_deref(), c.width) {
+                (None | Some("int"), 4) if c.value <= u64::from(u32::MAX) => {}
+                (None | Some("int"), 8) | (Some("f64"), 8) => {}
+                _ => return err(format!("{what}: bad width or encoding")),
+            }
             check_date(&what, &c.verified)?;
             if c.source.trim().is_empty() || c.research.trim().is_empty() {
                 return err(format!("{what}: needs `source` and `research`"));
@@ -776,6 +802,19 @@ impl Kb {
             }
             if c.paths.is_empty() && c.strings.is_empty() {
                 return err(format!("{what}: needs `paths` or `strings`"));
+            }
+            check_date(&what, &c.verified)?;
+            if c.source.trim().is_empty() || c.research.trim().is_empty() {
+                return err(format!("{what}: needs `source` and `research`"));
+            }
+        }
+        for c in &tl.ntp_client {
+            let what = format!("ntp-client {}", c.key);
+            if !keys.insert(what.clone()) {
+                return err(format!("{what}: duplicate"));
+            }
+            if c.paths.is_empty() {
+                return err(format!("{what}: needs `paths`"));
             }
             check_date(&what, &c.verified)?;
             if c.source.trim().is_empty() || c.research.trim().is_empty() {
@@ -806,6 +845,7 @@ impl Kb {
             components: tl.component,
             constants: tl.constant,
             time_consumers: tl.time_consumer,
+            ntp_clients: tl.ntp_client,
             syscalls: syscall_tables,
             version: tl.meta.version,
             sha256,
@@ -901,6 +941,25 @@ impl Kb {
         for c in &self.components {
             m.insert(format!("component:{}", c.key), c.note.clone());
         }
+        for c in &self.constants {
+            m.insert(format!("constant:{}", c.key), c.note.clone());
+        }
+        for c in &self.time_consumers {
+            m.insert(format!("time-consumer:{}", c.key), c.note.clone());
+        }
+        for c in &self.ntp_clients {
+            m.insert(format!("ntp-client:{}", c.key), c.note.clone());
+        }
+        for t in &self.syscalls {
+            m.insert(
+                format!("syscalls:{}", t.id),
+                format!(
+                    "{} time-related system calls ({})",
+                    t.syscalls.len(),
+                    t.table
+                ),
+            );
+        }
         m
     }
 
@@ -936,6 +995,26 @@ impl Kb {
                 .iter()
                 .find(|c| c.key == name)
                 .map(KbEntry::Component),
+            "constant" => self
+                .constants
+                .iter()
+                .find(|c| c.key == name)
+                .map(KbEntry::Constant),
+            "time-consumer" => self
+                .time_consumers
+                .iter()
+                .find(|c| c.key == name)
+                .map(KbEntry::TimeConsumer),
+            "ntp-client" => self
+                .ntp_clients
+                .iter()
+                .find(|c| c.key == name)
+                .map(KbEntry::NtpClient),
+            "syscalls" => self
+                .syscalls
+                .iter()
+                .find(|t| t.id == name)
+                .map(KbEntry::Syscalls),
             _ => None,
         }
     }
@@ -952,6 +1031,10 @@ pub enum KbEntry<'a> {
     Baseline(&'a Baseline),
     Runtime(&'a RuntimeFact),
     Component(&'a ComponentFact),
+    Constant(&'a ConstantFact),
+    TimeConsumer(&'a TimeConsumer),
+    NtpClient(&'a NtpClient),
+    Syscalls(&'a SyscallTable),
 }
 
 #[cfg(test)]

@@ -41,8 +41,8 @@ pub struct Config {
     pub legacy_names: Vec<String>,
     /// glibc time64 function names.
     pub time64_names: Vec<String>,
-    /// Constants: (knowledge-base key, value).
-    pub constants: Vec<(String, u32)>,
+    /// Constants: (knowledge-base key, bit pattern, width in bytes).
+    pub constants: Vec<(String, u64, u8)>,
 }
 
 /// C library markers in static binaries (checked on the corpus, docs/RESEARCH.md 2.5).
@@ -155,16 +155,17 @@ impl Engine {
                 .cfg
                 .constants
                 .iter()
-                .map(|(n, v)| consts::Wanted {
+                .map(|(n, v, w)| consts::Wanted {
                     name: n.clone(),
                     value: *v,
+                    width: *w,
                 })
                 .collect();
             out.constants = consts::scan(&img, &wanted)
                 .into_iter()
                 .map(|h| ConstantHit {
                     name: h.name,
-                    value: u64::from(h.value),
+                    value: h.value,
                     offset: h.offset,
                     how: h.how.to_owned(),
                     count: h.count,

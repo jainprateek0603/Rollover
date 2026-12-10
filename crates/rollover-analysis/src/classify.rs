@@ -258,7 +258,19 @@ fn classify_static(
                 } else if !library.is_empty() {
                     findings.push(finding("RO-HEU-003", ev));
                     (TimeAbi::Mixed, None, fam)
-                } else if !h.time64_calls.is_empty() || t64 {
+                } else if h.time64_calls.iter().any(|n| {
+                    kb.glibc.time64(n.as_bytes()).is_some_and(|e| {
+                        !matches!(
+                            e.category,
+                            Category::Interval
+                                | Category::Usage
+                                | Category::IpcMetadata
+                                | Category::AbiOnly
+                        )
+                    })
+                }) {
+                    // Time64 system calls alone say nothing here: glibc >= 2.31 makes
+                    // them internally whatever the program's time_t.
                     info(TimeAbi::Time64, ev, findings)
                 } else {
                     info(TimeAbi::NoneObserved, ev, findings)
