@@ -412,6 +412,34 @@ impl Confirmer {
                 log.trim()
             ))));
         }
+        // Guest code must never set the host clock (THREAT-MODEL T15): a process in the
+        // sandbox tries to set it to the current time (harmless if it worked); refuse
+        // unless that is denied.
+        self.check_clock_is_protected()
+    }
+
+    fn check_clock_is_protected(&self) -> Result<(), EmuError> {
+        let Some(date) = rollover_sandbox::find_executable(std::ffi::OsStr::new("date")) else {
+            return Err(EmuError::Sandbox(SandboxError::Missing(
+                "date (coreutils) not found; it is needed to check that the sandbox protects the host clock".into(),
+            )));
+        };
+        let before = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let mut job = self.job(
+            date.into_os_string(),
+            vec!["-u".into(), "-s".into(), format!("@{before}").into()],
+            Vec::new(),
+            "clock-check",
+        );
+        job.stderr = None;
+        let r = self.sandbox.run(&job, &self.limits)?;
+        if r.success() {
+            return Err(EmuError::Sandbox(SandboxError::Unavailable(
+                "a process in the execution sandbox could set the host clock".into(),
+            )));
+        }
         Ok(())
     }
 

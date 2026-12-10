@@ -158,6 +158,8 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: The clock shim compiles without warnings
+        run: cc -shared -fPIC -O2 -Wall -Wextra -Werror -o /dev/null shim/rollover-timeshim.c -ldl
       - run: cargo test --locked -p rollover-sandbox -p rollover-emu -p rollover-cli
       - run: python3 corpus/fetch-toolchains.py $BOOTLIN
       - run: python3 corpus/fetch-busybox.py

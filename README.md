@@ -146,7 +146,7 @@ the objects whose time ABI changed.
 `rollover confirm ROOTFS --probe ...` executes programs of the root file system, so it
 only runs inside the execution sandbox: bubblewrap as above plus a seccomp deny-list
 (tracing, mounting, namespaces, module and kexec loading, BPF, `io_uring`, setting the
-host clock, ...), uid 65534 also outside the sandbox when Rollover runs as root, a
+host clock with `settimeofday`, `clock_settime`, `adjtimex` or `clock_adjtime`, ...), uid 65534 also outside the sandbox when Rollover runs as root, a
 throwaway copy of the root, no network except loopback, per-process limits and a
 wall-clock limit per run (20 s). It refuses to run when that sandbox cannot be created.
 Each probe runs the root's own tools (`date`, `touch`, `stat`, `ntpd`, found in `/bin`,

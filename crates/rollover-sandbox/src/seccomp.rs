@@ -7,7 +7,9 @@
 //!   x86-64 this blocks the i386 compatibility entry `int 0x80` and the x32 ABI);
 //! - returns `EPERM` for the calls in [`DENIED`]: tracing, mounting, module and kexec
 //!   loading, keyrings, BPF, perf events, `userfaultfd`, namespace changes, handle-based
-//!   opens, cross-process memory access, `io_uring`, setting the host clock, and more;
+//!   opens, cross-process memory access, `io_uring`, setting or adjusting the host clock
+//!   (`settimeofday`, `clock_settime`, `adjtimex`, `clock_adjtime`; `stime` and the
+//!   `*64` variants exist only on 32-bit hosts, which have no filter), and more;
 //! - returns `EPERM` for `clone` with any namespace flag and `ENOSYS` for `clone3`
 //!   (whose flags live in memory a filter cannot read; C libraries fall back to `clone`);
 //! - allows everything else (QEMU user mode forwards most guest calls to the host).
@@ -61,6 +63,8 @@ pub const DENIED: &[&str] = &[
     "vhangup",
     "settimeofday",
     "clock_settime",
+    "adjtimex",
+    "clock_adjtime",
     "iopl",
     "ioperm",
 ];
@@ -142,6 +146,8 @@ const HOST: Option<Host> = Some(Host {
         ("vhangup", 153),
         ("settimeofday", 164),
         ("clock_settime", 227),
+        ("adjtimex", 159),
+        ("clock_adjtime", 305),
         ("iopl", 172),
         ("ioperm", 173),
         ("clone", 56),
@@ -198,6 +204,8 @@ const HOST: Option<Host> = Some(Host {
         ("vhangup", 58),
         ("settimeofday", 170),
         ("clock_settime", 112),
+        ("adjtimex", 171),
+        ("clock_adjtime", 266),
         ("clone", 220),
         ("clone3", 435),
     ],

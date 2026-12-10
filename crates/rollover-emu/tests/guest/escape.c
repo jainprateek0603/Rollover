@@ -16,6 +16,9 @@
 #include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
+#include <sys/time.h>
+#include <sys/timex.h>
+#include <time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -103,6 +106,33 @@ int main(int argc, char **argv)
         printf("chroot %s %d\n", chroot("/") == 0 ? "ESCAPED" : "blocked", errno);
         long r = syscall(SYS_ptrace, 0 /* PTRACE_TRACEME */, 0, 0, 0);
         printf("ptrace %s %d\n", r == 0 ? "ESCAPED" : "blocked", errno);
+    } else if (!strcmp(mode, "settime")) {
+        /* Raw system calls, so the C library cannot choose another path. Under qemu the
+         * shim answers them; run natively, the sandbox must deny them. */
+        struct timeval tv = {2000000000, 0};
+        long r = syscall(SYS_settimeofday, &tv, NULL);
+        printf("settimeofday r=%ld errno=%d\n", r, r ? errno : 0);
+        struct timespec ts = {2100000000, 0};
+        r = syscall(SYS_clock_settime, CLOCK_REALTIME, &ts);
+        printf("clock_settime r=%ld errno=%d\n", r, r ? errno : 0);
+        r = syscall(SYS_clock_settime, CLOCK_TAI, &ts);
+        printf("clock_settime_tai r=%ld errno=%d\n", r, r ? errno : 0);
+        struct timex tx;
+        memset(&tx, 0, sizeof tx);
+        tx.modes = ADJ_SETOFFSET;
+        tx.time.tv_sec = 1000;
+        r = syscall(SYS_adjtimex, &tx);
+        printf("adjtimex_setoffset r=%ld errno=%d\n", r, r < 0 ? errno : 0);
+        memset(&tx, 0, sizeof tx);
+        tx.modes = ADJ_FREQUENCY | ADJ_OFFSET;
+        tx.freq = 1000000;
+        tx.offset = 400000;
+        r = syscall(SYS_clock_adjtime, CLOCK_REALTIME, &tx);
+        printf("clock_adjtime_slew r=%ld errno=%d\n", r, r < 0 ? errno : 0);
+        memset(&tx, 0, sizeof tx);
+        r = syscall(SYS_adjtimex, &tx);
+        printf("adjtimex_read r=%ld errno=%d time=%lld\n", r, r < 0 ? errno : 0,
+               (long long)tx.time.tv_sec);
     } else if (!strcmp(mode, "forkbomb")) {
         int made = 0;
         for (int i = 0; i < 100000; i++) {

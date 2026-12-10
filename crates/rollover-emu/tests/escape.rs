@@ -191,6 +191,124 @@ fn fork_bomb_is_contained() {
     assert_eq!(left, 0, "processes left behind");
 }
 
+fn host_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+/// Value of `name r=` in the guest's output.
+fn ret(out: &str, name: &str) -> (i64, i64) {
+    let line = out
+        .lines()
+        .find(|l| l.starts_with(&format!("{name} ")))
+        .unwrap_or_else(|| panic!("{name} missing: {out}"));
+    let field = |k: &str| -> i64 {
+        line.split_whitespace()
+            .find_map(|w| w.strip_prefix(k))
+            .and_then(|v| v.parse().ok())
+            .unwrap()
+    };
+    (field("r="), field("errno="))
+}
+
+const SET_CALLS: &[&str] = &[
+    "settimeofday",
+    "clock_settime",
+    "clock_settime_tai",
+    "adjtimex_setoffset",
+    "clock_adjtime_slew",
+    "adjtimex_read",
+];
+
+#[test]
+fn guest_clock_changes_never_reach_the_host_under_qemu() {
+    let Some((_fx, mut c)) = fixture("settime-qemu") else {
+        return;
+    };
+    let before = host_now();
+    let run = c
+        .run_program(Path::new("/bin/escape"), &["settime"])
+        .unwrap();
+    let after = host_now();
+    eprintln!("{}\n{:?}", run.stdout, run.clock_events);
+    assert!(
+        (0..=60).contains(&(after - before)),
+        "host clock moved: {before} -> {after}"
+    );
+    // The shim answers every call itself: the realtime sets succeed on the virtual clock,
+    // the TAI set is refused, nothing is forwarded.
+    assert_eq!(ret(&run.stdout, "settimeofday").0, 0);
+    assert_eq!(ret(&run.stdout, "clock_settime").0, 0);
+    assert_eq!(ret(&run.stdout, "clock_settime_tai"), (-1, 1));
+    assert!(ret(&run.stdout, "adjtimex_setoffset").0 >= 0);
+    assert!(ret(&run.stdout, "clock_adjtime_slew").0 >= 0);
+    assert!(
+        run.clock_events
+            .iter()
+            .any(|e| e.starts_with("set fn=settimeofday sec=2000000000"))
+    );
+    assert!(
+        run.clock_events
+            .iter()
+            .any(|e| e.starts_with("slew fn=clock_adjtime"))
+    );
+    // The read after the changes shows the virtual clock: 2100000000 + 1000 s.
+    let line = run
+        .stdout
+        .lines()
+        .find(|l| l.starts_with("adjtimex_read"))
+        .unwrap();
+    let t: i64 = line.rsplit("time=").next().unwrap().trim().parse().unwrap();
+    assert!((2_100_001_000..2_100_001_100).contains(&t), "{line}");
+}
+
+#[test]
+fn guest_clock_changes_are_denied_without_the_shim() {
+    // The same program run natively (no QEMU, no shim) in the execution sandbox: the
+    // kernel must never see a permitted clock change.
+    let Some((fx, _c)) = fixture("settime-native") else {
+        return;
+    };
+    let sandbox = Sandbox::new(OsStr::new("bwrap"), OsStr::new("prlimit")).unwrap();
+    let out = fx.dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    if rollover_sandbox::running_as_root() {
+        std::os::unix::fs::chown(&out, Some(65534), Some(65534)).unwrap();
+    }
+    let mut job = rollover_sandbox::Job::new(
+        "/t/escape",
+        rollover_sandbox::Bind {
+            host: out.clone(),
+            inside: "/out".into(),
+        },
+        fx.dir.join("log"),
+    );
+    job.args = vec!["settime".into()];
+    job.read_only = vec![rollover_sandbox::Bind {
+        host: fx.dir.join("root/bin/escape"),
+        inside: "/t/escape".into(),
+    }];
+    job.seccomp = true;
+    job.drop_root = true;
+    let before = host_now();
+    let r = sandbox.run(&job, &rollover_emu::default_limits()).unwrap();
+    let after = host_now();
+    let stdout = std::fs::read_to_string(fx.dir.join("log")).unwrap();
+    eprintln!("{stdout}");
+    assert!(r.success(), "{stdout}");
+    assert!(
+        (0..=60).contains(&(after - before)),
+        "host clock moved: {before} -> {after}"
+    );
+    for name in SET_CALLS.iter().filter(|n| **n != "adjtimex_read") {
+        assert_eq!(ret(&stdout, name), (-1, 1), "{name} not denied: {stdout}");
+    }
+    // Reading through adjtimex is denied too (the shim answers reads under QEMU).
+    assert_eq!(ret(&stdout, "adjtimex_read"), (-1, 1), "{stdout}");
+}
+
 #[test]
 fn confirm_refuses_without_a_working_sandbox() {
     let r = Sandbox::new(OsStr::new("/nonexistent/bwrap"), OsStr::new("prlimit"));

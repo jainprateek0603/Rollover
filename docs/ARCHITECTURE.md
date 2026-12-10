@@ -477,7 +477,8 @@ Results attach to the matching findings as `Dynamic` evidence.
   mount API, `setns`, `unshare`, module and kexec loading, keyrings, `bpf`,
   `perf_event_open`, `userfaultfd`, handle-based opens, `fanotify_init`,
   `lookup_dcookie`, `io_uring_*`, swap, `reboot`, `acct`, `quotactl`, `syslog`,
-  `vhangup`, `settimeofday`, `clock_settime`, `iopl`, `ioperm`, and `clone` with a
+  `vhangup`, `settimeofday`, `clock_settime`, `adjtimex`, `clock_adjtime`, `iopl`,
+  `ioperm`, and `clone` with a
   namespace flag; `ENOSYS` for `clone3`. Hosts other than x86-64 and AArch64 have no
   filter, and `confirm` refuses to run there. When Rollover runs as root, bubblewrap is
   started through `setpriv --reuid 65534 --regid 65534 --clear-groups`, so the sandbox
@@ -489,8 +490,10 @@ Results attach to the matching findings as `Dynamic` evidence.
   root made without following links (special files skipped, set-ID bits dropped, at most
   2 GiB and 200,000 entries), and `logs/`; `/rollover` (read-only) holds the shim, the
   QEMU executable used and, for the `ntp` probe, a copy of the `rollover` executable.
-  `Confirmer::new` runs `true` with the full settings first and refuses (exit status 3)
-  when that fails or when the shim was not built.
+  `Confirmer::new` runs `true` with the full settings first, then `date -u -s @<now>`,
+  and refuses (exit status 3) when the first fails, the second succeeds, or the shim was
+  not built. The shim answers every clock set and adjust call itself, `adjtimex` reads
+  included, and never forwards them to the kernel (THREAT-MODEL T15).
 - **Guest run**: `/rollover/qemu-<arch> -L /work/root -U LD_PRELOAD -U ROLLOVER_* -d
   strace -D /work/logs/strace-N.log -0 <applet> /work/root/<program> <args>`, with
   `LD_PRELOAD=/rollover/rollover-timeshim.so`, `ROLLOVER_TIME_AT`, a shim log and a shared

@@ -13,8 +13,10 @@
  * Reads of CLOCK_REALTIME, CLOCK_REALTIME_COARSE, CLOCK_REALTIME_ALARM and CLOCK_TAI
  * are shifted by the offset. Setting the clock (clock_settime, settimeofday,
  * adjtimex/clock_adjtime with ADJ_SETOFFSET) changes the offset instead of the host
- * clock and is logged; frequency and offset slews (other adjtimex modes) are logged
- * and not passed to the kernel. Absolute timer deadlines on the shifted clocks
+ * clock and is logged; frequency and offset slews (other adjtimex modes) are logged.
+ * None of the set or adjust functions ever calls the kernel: adjtimex and
+ * clock_adjtime reads are answered from the virtual clock, other clocks cannot be set.
+ * Absolute timer deadlines on the shifted clocks
  * (timer_settime and timerfd_settime with TIMER_ABSTIME / TFD_TIMER_ABSTIME) are
  * translated back to host time.
  *
@@ -84,10 +86,6 @@ static int read_logged;
 
 static int (*real_clock_gettime)(clockid_t, struct timespec *);
 static int (*real_gettimeofday)(struct timeval *, void *);
-static int (*real_clock_settime)(clockid_t, const struct timespec *);
-static int (*real_settimeofday)(const struct timeval *, const struct timezone *);
-static int (*real_adjtimex)(struct timex *);
-static int (*real_clock_adjtime)(clockid_t, struct timex *);
 static int (*real_timer_create)(clockid_t, struct sigevent *, timer_t *);
 static int (*real_timer_settime)(timer_t, int, const struct itimerspec *,
                                  struct itimerspec *);
@@ -99,6 +97,13 @@ static int (*real_timerfd_settime)(int, int, const struct itimerspec *,
 static struct { int used; timer_t id; clockid_t clock; } timers[MAX_TRACKED];
 static struct { int used; int fd; clockid_t clock; } tfds[MAX_TRACKED];
 
+/* The C library declares these pointers non-null; callers (QEMU) never pass NULL, but
+ * the shim checks anyway without letting the compiler drop the check. */
+__attribute__((noinline)) static int is_null(const volatile void *p)
+{
+    return p == NULL;
+}
+
 static void *next(const char *name)
 {
     return dlsym(RTLD_NEXT, name);
@@ -108,10 +113,6 @@ static void resolve(void)
 {
     real_clock_gettime = next("clock_gettime");
     real_gettimeofday = next("gettimeofday");
-    real_clock_settime = next("clock_settime");
-    real_settimeofday = next("settimeofday");
-    real_adjtimex = next("adjtimex");
-    real_clock_adjtime = next("clock_adjtime");
     real_timer_create = next("timer_create");
     real_timer_settime = next("timer_settime");
     real_timerfd_create = next("timerfd_create");
@@ -165,7 +166,8 @@ static void log_line(const char *fmt, ...)
                 fd = high;
             }
             log_fd = fd;
-            (void)write(log_fd, buf, (size_t)n);
+            if (write(log_fd, buf, (size_t)n) < 0)
+                log_fd = -1;
         }
     }
     errno = saved;
@@ -273,7 +275,7 @@ int clock_gettime(clockid_t c, struct timespec *ts)
     if (!real_clock_gettime)
         resolve();
     r = real_clock_gettime(c, ts);
-    if (r == 0 && ts && shifted(c)) {
+    if (r == 0 && !is_null(ts) && shifted(c)) {
         shift_ts(ts, get_offset());
         log_read("clock_gettime", c, (int64_t)ts->tv_sec);
     }
@@ -286,7 +288,7 @@ int gettimeofday(struct timeval *tv, void *tz)
     if (!real_gettimeofday)
         resolve();
     r = real_gettimeofday(tv, tz);
-    if (r == 0 && tv) {
+    if (r == 0 && !is_null(tv)) {
         struct timespec ts = { tv->tv_sec, tv->tv_usec * 1000 };
         shift_ts(&ts, get_offset());
         tv->tv_sec = ts.tv_sec;
@@ -318,23 +320,22 @@ static void set_virtual(const char *fn, int64_t ns)
 
 int clock_settime(clockid_t c, const struct timespec *ts)
 {
-    if (!real_clock_settime)
-        resolve();
     if (c == CLOCK_REALTIME) {
-        if (!ts || ts->tv_nsec < 0 || ts->tv_nsec >= NSEC) {
+        if (is_null(ts) || ts->tv_nsec < 0 || ts->tv_nsec >= NSEC) {
             errno = EINVAL;
             return -1;
         }
         set_virtual("clock_settime", (int64_t)ts->tv_sec * NSEC + ts->tv_nsec);
         return 0;
     }
-    return real_clock_settime(c, ts);
+    /* Other clocks are never set on the host either. */
+    log_line("error what=clock_settime-clock clock=%d", (int)c);
+    errno = EPERM;
+    return -1;
 }
 
 int settimeofday(const struct timeval *tv, const struct timezone *tz)
 {
-    if (!real_settimeofday)
-        resolve();
     if (tv) {
         if (tv->tv_usec < 0 || tv->tv_usec >= 1000000) {
             errno = EINVAL;
@@ -348,12 +349,19 @@ int settimeofday(const struct timeval *tv, const struct timezone *tz)
     return 0;
 }
 
-/* adjtimex and clock_adjtime on CLOCK_REALTIME: ADJ_SETOFFSET moves the virtual
- * clock, other modes are logged as slews; the kernel is only asked to read. */
-static int adjust(const char *fn, clockid_t c, struct timex *tx)
+/* adjtimex, ntp_adjtime and clock_adjtime: answered here, never passed to the kernel
+ * (the execution sandbox's seccomp filter denies both system calls). ADJ_SETOFFSET
+ * moves the virtual clock; the other modes are logged as slews and remembered, so that
+ * a later read returns them; reads report the virtual time and TIME_OK. */
+static struct {
+    long offset, freq, maxerror, esterror, constant, tick;
+    int status;
+} ntp_state = { 0, 0, 16000000, 16000000, 2, 10000, STA_UNSYNC };
+
+static int adjust(const char *fn, struct timex *tx)
 {
     unsigned int modes;
-    int r;
+    struct timespec now;
 
     if (!tx) {
         errno = EFAULT;
@@ -369,30 +377,44 @@ static int adjust(const char *fn, clockid_t c, struct timex *tx)
         log_line("set fn=%s mode=setoffset delta_ns=%" PRId64 " sec=%" PRId64, fn,
                  delta, (host_now_ns() + old + delta) / NSEC);
     }
-    if (modes & ~(unsigned int)(ADJ_SETOFFSET | ADJ_NANO)) {
+    if (modes & ~(unsigned int)(ADJ_SETOFFSET | ADJ_NANO | ADJ_MICRO)) {
         log_line("slew fn=%s modes=0x%x offset=%ld freq=%ld status=%d", fn, modes,
                  (long)tx->offset, (long)tx->freq, tx->status);
+        if (modes & ADJ_OFFSET)
+            ntp_state.offset = tx->offset;
+        if (modes & ADJ_FREQUENCY)
+            ntp_state.freq = tx->freq;
+        if (modes & ADJ_MAXERROR)
+            ntp_state.maxerror = tx->maxerror;
+        if (modes & ADJ_ESTERROR)
+            ntp_state.esterror = tx->esterror;
+        if (modes & ADJ_STATUS)
+            ntp_state.status = (ntp_state.status & ~0xff) | (tx->status & 0xff);
+        if (modes & ADJ_TIMECONST)
+            ntp_state.constant = tx->constant;
+        if (modes & ADJ_TICK)
+            ntp_state.tick = tx->tick;
     }
-    tx->modes = 0;
-    r = c == CLOCK_REALTIME ? real_adjtimex(tx) : real_clock_adjtime(c, tx);
-    if (r >= 0) {
-        int64_t frac = (tx->status & STA_NANO) ? (int64_t)tx->time.tv_usec
-                                              : (int64_t)tx->time.tv_usec * 1000;
-        struct timespec ts = { tx->time.tv_sec, (long)frac };
-        shift_ts(&ts, get_offset());
-        tx->time.tv_sec = ts.tv_sec;
-        tx->time.tv_usec =
-            (tx->status & STA_NANO) ? ts.tv_nsec : ts.tv_nsec / 1000;
-        log_read(fn, c, (int64_t)ts.tv_sec);
-    }
-    return r;
+    if (clock_gettime(CLOCK_REALTIME, &now) != 0)
+        return -1;
+    memset(tx, 0, sizeof *tx);
+    tx->offset = ntp_state.offset;
+    tx->freq = ntp_state.freq;
+    tx->maxerror = ntp_state.maxerror;
+    tx->esterror = ntp_state.esterror;
+    tx->status = ntp_state.status | ((modes & ADJ_NANO) ? STA_NANO : 0);
+    tx->constant = ntp_state.constant;
+    tx->precision = 1;
+    tx->tolerance = 32768000;
+    tx->tick = ntp_state.tick;
+    tx->time.tv_sec = now.tv_sec;
+    tx->time.tv_usec = (modes & ADJ_NANO) ? now.tv_nsec : now.tv_nsec / 1000;
+    return (ntp_state.status & STA_UNSYNC) ? TIME_ERROR : TIME_OK;
 }
 
 int adjtimex(struct timex *tx)
 {
-    if (!real_adjtimex)
-        resolve();
-    return adjust("adjtimex", CLOCK_REALTIME, tx);
+    return adjust("adjtimex", tx);
 }
 
 int ntp_adjtime(struct timex *tx)
@@ -402,11 +424,12 @@ int ntp_adjtime(struct timex *tx)
 
 int clock_adjtime(clockid_t c, struct timex *tx)
 {
-    if (!real_clock_adjtime)
-        resolve();
-    if (c != CLOCK_REALTIME)
-        return real_clock_adjtime(c, tx);
-    return adjust("clock_adjtime", c, tx);
+    if (c != CLOCK_REALTIME) {
+        log_line("error what=clock_adjtime-clock clock=%d", (int)c);
+        errno = EINVAL;
+        return -1;
+    }
+    return adjust("clock_adjtime", tx);
 }
 
 int timer_create(clockid_t c, struct sigevent *sev, timer_t *id)
