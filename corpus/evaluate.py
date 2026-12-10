@@ -23,6 +23,11 @@ corpus/expected.toml. Criteria (docs/PLAN.md, M1 and M2 "Done when"):
   7. the HTML report renders for every root file system with its Content Security Policy
      and without script elements
 
+The scans run with --no-heuristics: these criteria are about the symbol-level engine of
+v0.1/v0.2. corpus/evaluate-heuristics.py measures the heuristic stage (v0.5) and checks
+that it leaves every dynamic verdict unchanged except those of uClibc-ng >= 1.0.46,
+whose library state it decides.
+
 Also reports precision and recall per time-ABI class and the unknown rate over all
 objects. Results go to corpus/out/evaluation.json. Exit status 1 if a criterion fails.
 Standard library only.
@@ -99,7 +104,7 @@ def stage(tc, expected, rootfs):
 
 def scan(rollover, rootfs, fmt="json", extra=()):
     r = subprocess.run([rollover, "scan", str(rootfs), "--format", fmt, "--reproducible",
-                        "--fail-on", "never", *extra], capture_output=True)
+                        "--fail-on", "never", "--no-heuristics", *extra], capture_output=True)
     if r.returncode != 0:
         raise SystemExit(f"rollover failed on {rootfs}: {r.stderr.decode(errors='replace')}")
     return r.stdout

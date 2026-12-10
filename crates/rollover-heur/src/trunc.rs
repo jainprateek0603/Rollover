@@ -10,6 +10,8 @@ use crate::image::{Arch, Image};
 
 /// Functions whose 64-bit return value is a `time_t`.
 const RESULT_FUNCS: [&str; 2] = ["time", "mktime"];
+/// Seeding a random generator with the time narrows it on purpose.
+const SEED_FUNCS: [&str; 4] = ["srand", "srandom", "srand48", "srandom_r"];
 const MAX_INSNS: usize = 4_000_000;
 const LOOKAHEAD: usize = 8;
 
@@ -25,7 +27,9 @@ fn targets(img: &Image<'_>) -> (HashMap<u64, String>, HashMap<u64, String>) {
     let mut direct = HashMap::new();
     let mut got = HashMap::new();
     for s in img.symbols.iter().chain(img.dynsyms.iter()) {
-        if s.func && RESULT_FUNCS.contains(&s.name.as_str()) {
+        if s.func
+            && (RESULT_FUNCS.contains(&s.name.as_str()) || SEED_FUNCS.contains(&s.name.as_str()))
+        {
             direct.insert(s.addr, s.name.clone());
         }
     }
@@ -38,7 +42,7 @@ fn targets(img: &Image<'_>) -> (HashMap<u64, String>, HashMap<u64, String>) {
         _ => (0, 0),
     };
     for (i, (slot, name)) in img.plt_relocs.iter().enumerate() {
-        if RESULT_FUNCS.contains(&name.as_str()) {
+        if RESULT_FUNCS.contains(&name.as_str()) || SEED_FUNCS.contains(&name.as_str()) {
             if entry0 != 0 {
                 direct.insert(entry0 + step * i as u64, name.clone());
             }
@@ -46,7 +50,7 @@ fn targets(img: &Image<'_>) -> (HashMap<u64, String>, HashMap<u64, String>) {
         }
     }
     for (slot, name) in &img.dyn_relocs {
-        if RESULT_FUNCS.contains(&name.as_str()) {
+        if RESULT_FUNCS.contains(&name.as_str()) || SEED_FUNCS.contains(&name.as_str()) {
             got.insert(*slot, name.clone());
         }
     }
@@ -96,9 +100,16 @@ fn first_use(arch: Arch, i: &Ins) -> Option<bool> {
             if ops.iter().any(|o| o == "rax" || o.contains("rax")) {
                 return Some(false);
             }
-            if ops.iter().any(|o| o == "eax" || o == "ax" || o == "al") {
+            if ops.iter().skip(1).any(|o| o == "eax") {
                 // Any other 32-bit read of the low half.
-                return Some(!(ops.first().is_some_and(|o| o == "eax")));
+                return Some(true);
+            }
+            if ops
+                .iter()
+                .any(|o| o == "ax" || o == "al" || o == "ah" || o == "eax")
+            {
+                // Byte or word extraction (hashing the time) or a write: not a stored time.
+                return Some(false);
             }
             None
         }
@@ -157,12 +168,24 @@ pub fn scan(img: &Image<'_>) -> Vec<Hit> {
             let callee = d
                 .and_then(|a| direct.get(&a))
                 .or_else(|| g.and_then(|a| got.get(&a)));
-            let Some(callee) = callee else { continue };
-            for next in ins.iter().skip(k + 1).take(LOOKAHEAD) {
+            let Some(callee) = callee.filter(|c| RESULT_FUNCS.contains(&c.as_str())) else {
+                continue;
+            };
+            let seeds = |from: usize| {
+                ins.iter().skip(from).take(3).any(|n| {
+                    call_target(img, n).is_some_and(|(d, g)| {
+                        d.and_then(|a| direct.get(&a))
+                            .or_else(|| g.and_then(|a| got.get(&a)))
+                            .is_some_and(|c| SEED_FUNCS.contains(&c.as_str()))
+                    })
+                })
+            };
+            for (j, next) in ins.iter().enumerate().skip(k + 1).take(LOOKAHEAD) {
                 if is_branch(img.arch, next) {
                     break;
                 }
                 match first_use(img.arch, next) {
+                    Some(true) if seeds(j + 1) => break,
                     Some(true) => {
                         out.push(Hit {
                             callee: callee.clone(),

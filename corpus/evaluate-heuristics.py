@@ -117,6 +117,8 @@ def main():
         root = matrix.OUT / "rootfs" / name
         libc_path = evaluate.stage(tc, exp, root)
         on, off = scan(args.rollover, root), scan(args.rollover, root, ("--no-heuristics",))
+        if scan(args.rollover, root, ("--jobs", "1")) != on:
+            failures["B-reproducible"].append(f"{name}: a --jobs 1 rerun with heuristics differs")
         on_p, off_p = by_path(on), by_path(off)
         for e in exp:
             key = "opt/corpus/" + e["path"].split("/", 1)[1]
