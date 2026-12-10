@@ -133,7 +133,7 @@ subset); the `heuristics` job was also run with exactly the CI subset (time32 pr
 | heuristics (new) | `corpus/heur/build.py`; `fetch-timeclients.py`; `cargo test -p rollover-heur -p rollover-elf -p rollover-analysis`; release build; `corpus/evaluate-heuristics.py` | pass: sections A-E and G met (numbers above) |
 | kb-reproducible | `tools/kbgen.py -o OUT` + diff; `tools/sysgen.py -o OUT` + diff | pass (both identical) |
 | perf | `synth-tree`; `rollover scan --jobs 4` | pass: 3,050 ms and 3,142 ms with heuristics, 2,905 ms without (limit 10,000; a fuzz run was using one core) |
-| fuzz | `cargo +nightly fuzz run -O T -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10` | pass, no crash: elf_facts 1.04 M runs, dynamic_segment 2.16 M, saferoot_resolver 1.67 M, loader_config 0.70 M, image_facts 1.30 M, confirm_logs 1.35 M, heur_scan 2.7 k (seeded with corpus binaries; slow per input), dwarf_summary 3.35 M |
+| fuzz | `cargo +nightly fuzz run -O T -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10` | pass, no crash: elf_facts 1.04 M runs, dynamic_segment 2.16 M, saferoot_resolver 1.67 M, loader_config 0.70 M, image_facts 1.30 M, confirm_logs 1.35 M, heur_scan 2.7 k (seeded with corpus binaries; slow per input), dwarf_summary 3.35 M; then heur_scan 600 s: 20,082 runs, no crash |
 
 The host clock (`date -u`) was unchanged after the confirm batches (20:18-20:23 UTC);
 all execution went through the sandbox.
