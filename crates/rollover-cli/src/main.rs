@@ -4,6 +4,8 @@
 //! 2 usage or configuration error; 3 the analysis could not run.
 #![forbid(unsafe_code)]
 
+mod confirm;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -95,6 +97,9 @@ struct ScanArgs {
     /// Omit start time and duration so identical inputs give identical reports.
     #[arg(long)]
     reproducible: bool,
+    /// Merge dynamic evidence: a `rollover confirm --format json` file (repeatable).
+    #[arg(long = "evidence")]
+    evidence: Vec<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -132,6 +137,45 @@ enum Command {
     },
     /// Print the JSON Schema of the report.
     Schema,
+    /// Run probes from a root file system under QEMU user mode in the execution sandbox
+    /// (epoch, clock, filetime, ntp, bin:PATH).
+    Confirm {
+        /// Root file system directory.
+        rootfs: PathBuf,
+        /// Probe to run (repeatable): epoch, clock, filetime, ntp or bin:PATH.
+        #[arg(long = "probe", required = true)]
+        probes: Vec<String>,
+        /// Virtual time of the clock probe: seconds since the epoch or
+        /// YYYY-MM-DDTHH:MM:SSZ. Default: 2038-01-19T03:14:30Z.
+        #[arg(long)]
+        at: Option<String>,
+        /// Directory searched first for qemu-<arch> (then PATH).
+        #[arg(long)]
+        qemu_dir: Option<PathBuf>,
+        /// Wall-clock limit per guest run, in seconds.
+        #[arg(long, default_value_t = 20)]
+        timeout: u64,
+        #[arg(long, value_enum, default_value = "text")]
+        format: DataFormat,
+        /// Write the result to this file instead of standard output.
+        #[arg(short = 'o', long = "output")]
+        output: Option<PathBuf>,
+        /// Configuration file (bwrap and prlimit paths from [unpack]).
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+    /// Fake NTP server used inside the confirm sandbox.
+    #[command(name = "__ntp-serve", hide = true)]
+    NtpServe {
+        #[arg(long)]
+        port: u16,
+        #[arg(long, allow_hyphen_values = true)]
+        at: i64,
+        #[arg(long)]
+        limit: u64,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
     /// Inspect the knowledge base.
     Kb {
         #[command(subcommand)]
@@ -502,6 +546,13 @@ fn run_scan(a: ScanArgs) -> ExitCode {
         },
         reproducible: a.reproducible || cfg.report.reproducible == Some(true),
         suppressions: cfg.suppressions.clone(),
+        dynamic: match confirm::load_evidence(&a.evidence) {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("rollover: --evidence {e}");
+                return ExitCode::from(2);
+            }
+        },
     };
     let path = &a.path;
     let meta = match std::fs::metadata(path) {
@@ -689,6 +740,40 @@ fn main() -> ExitCode {
             config,
         } => run_unpack(&image, &output, format, config.as_deref()),
         Command::Diff { old, new, format } => run_diff(&old, &new, format),
+        Command::Confirm {
+            rootfs,
+            probes,
+            at,
+            qemu_dir,
+            timeout,
+            format,
+            output,
+            config,
+        } => {
+            let cfg = match load_config(config.as_deref()) {
+                Ok(c) => c,
+                Err(c) => return c,
+            };
+            confirm::run(
+                confirm::ConfirmArgs {
+                    rootfs: &rootfs,
+                    probes: &probes,
+                    at: at.as_deref(),
+                    qemu_dir: qemu_dir.as_deref(),
+                    timeout,
+                    json: format == DataFormat::Json,
+                    output: output.as_deref(),
+                    config: config.as_deref(),
+                },
+                &cfg,
+            )
+        }
+        Command::NtpServe {
+            port,
+            at,
+            limit,
+            command,
+        } => confirm::ntp_serve(port, at, limit, &command),
         Command::Explain { rule } => match rule_info(&rule) {
             Some(info) => {
                 print!("{}", rollover_report::explain(info));

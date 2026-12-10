@@ -20,6 +20,7 @@ rollover-analysis.workspace = true
 rollover-report.workspace = true
 rollover-sandbox.workspace = true
 rollover-unpack.workspace = true
+rollover-emu.workspace = true
 clap.workspace = true
 rayon.workspace = true
 serde_json.workspace = true
