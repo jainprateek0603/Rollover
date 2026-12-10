@@ -213,6 +213,6 @@ jobs:
       - name: Run each target for 60 s
         working-directory: fuzz
         run: |
-          for t in elf_facts dynamic_segment saferoot_resolver loader_config image_facts confirm_logs; do
+          for t in elf_facts dynamic_segment saferoot_resolver loader_config image_facts confirm_logs heur_scan dwarf_summary; do
             cargo fuzz run -O "$t" -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10
           done

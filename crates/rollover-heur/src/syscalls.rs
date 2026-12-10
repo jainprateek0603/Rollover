@@ -122,30 +122,25 @@ fn candidates(img: &Image<'_>) -> Vec<(u64, u64, bool)> {
     out
 }
 
-/// Decodes the window before `site` so that the last decoded instruction ends exactly
-/// at the site; for variable-length code every start is tried and the longest
-/// consistent run wins.
-fn window(
+/// Decodes the window before `site` from every possible start and returns the decodes
+/// whose last instruction ends exactly at the site (longest first). Code before a
+/// function, data or headers can make long windows decode differently; callers pick
+/// the value most decodes agree on.
+fn windows(
     img: &Image<'_>,
     cs: &capstone::Capstone,
     site: u64,
     thumb: bool,
-) -> Option<Vec<crate::decode::Ins>> {
-    let fixed = match img.arch {
-        Arch::X86 | Arch::X86_64 => None,
-        Arch::Arm if thumb => Some(2),
-        Arch::Riscv32 | Arch::Riscv64 => Some(2),
-        _ => Some(4),
+) -> Vec<Vec<crate::decode::Ins>> {
+    let step = match img.arch {
+        Arch::X86 | Arch::X86_64 => 1,
+        Arch::Arm if thumb => 2,
+        Arch::Riscv32 | Arch::Riscv64 => 2,
+        _ => 4,
     };
-    let mut best: Option<Vec<crate::decode::Ins>> = None;
-    let starts: Vec<u64> = match fixed {
-        Some(4) => vec![site.saturating_sub(WINDOW)],
-        Some(step) => (1..=WINDOW / step)
-            .map(|k| site.saturating_sub(k * step))
-            .collect(),
-        _ => (1..=WINDOW).map(|k| site.saturating_sub(k)).collect(),
-    };
-    for start in starts {
+    let mut out = Vec::new();
+    for k in (1..=WINDOW / step).rev() {
+        let start = site.saturating_sub(k * step);
         let len = site - start;
         let Some(code) = img.bytes_at(start, len) else {
             continue;
@@ -154,15 +149,39 @@ fn window(
             continue;
         }
         let ins = decode(cs, code, start, 64);
-        let Some(last) = ins.last() else { continue };
-        if last.addr + last.size != site {
-            continue;
-        }
-        if best.as_ref().is_none_or(|b| ins.len() > b.len()) {
-            best = Some(ins);
+        if ins.last().is_some_and(|l| l.addr + l.size == site) {
+            out.push(ins);
         }
     }
-    best
+    out
+}
+
+/// The value of `reg` at the end of the windows that most windows with a known value
+/// agree on (ties: the longest window), or `None` when no window knows it.
+fn agreed(
+    img: &Image<'_>,
+    wins: &[Vec<crate::decode::Ins>],
+    reg: &str,
+    thumb: bool,
+) -> Option<u32> {
+    let mut votes: Vec<(Option<u32>, usize)> = Vec::new();
+    for w in wins {
+        let mut t = Tracker::default();
+        for i in w {
+            t.step(img, i, thumb);
+        }
+        let Some(v) = t.get(reg).and_then(|v| u32::try_from(v).ok()) else {
+            continue;
+        };
+        let v = Some(v);
+        match votes.iter_mut().find(|(x, _)| *x == v) {
+            Some(e) => e.1 += 1,
+            None => votes.push((v, 1)),
+        }
+    }
+    // Stable: the first entry comes from the longest window.
+    let best = votes.iter().map(|v| v.1).max()?;
+    votes.into_iter().find(|v| v.1 == best).and_then(|v| v.0)
 }
 
 /// ARM: the register `r7` was copied from at the end of a window, and the address the
@@ -276,15 +295,12 @@ pub fn scan(img: &Image<'_>) -> (Vec<Site>, bool) {
                 continue;
             }
         }
-        let mut t = Tracker::default();
-        let number = match window(img, cs, addr, thumb) {
-            Some(ins) => {
-                for i in &ins {
-                    t.step(img, i, thumb);
-                }
-                let n = t.get(reg).and_then(|v| u32::try_from(v).ok());
+        let wins = windows(img, cs, addr, thumb);
+        let number = match wins.first() {
+            Some(longest) => {
+                let n = agreed(img, &wins, reg, thumb);
                 if n.is_none() && img.arch == Arch::Arm {
-                    if let Some((start, src)) = trampoline(&ins) {
+                    if let Some((start, src)) = trampoline(longest) {
                         helpers.push((start, src));
                         continue;
                     }
@@ -317,13 +333,8 @@ pub fn scan(img: &Image<'_>) -> (Vec<Site>, bool) {
             let Some(cs) = engines.get(thumb) else {
                 continue;
             };
-            let mut t = Tracker::default();
-            let number = window(img, cs, call, thumb).and_then(|ins| {
-                for i in &ins {
-                    t.step(img, i, thumb);
-                }
-                t.get(&src).and_then(|v| u32::try_from(v).ok())
-            });
+            let wins = windows(img, cs, call, thumb);
+            let number = agreed(img, &wins, &src, thumb);
             out.push(Site { addr: call, number });
         }
     }

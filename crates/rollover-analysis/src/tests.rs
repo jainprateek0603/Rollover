@@ -953,3 +953,148 @@ fn kernel_rule_needs_time32_objects_and_an_explicit_config() {
     let r = scan_target(&t.0, input, Some(im), &kb, &opts).unwrap();
     assert!(!system_rules(&r).contains(&"RO-KRN-003"));
 }
+
+/// Canned heuristic facts chosen by a marker string in the file (the analysis crate does
+/// not link the disassembler; rollover-heur has its own tests).
+struct FakeHeuristics;
+
+impl heuristics::Heuristics for FakeHeuristics {
+    fn analyse(
+        &self,
+        data: &[u8],
+        _req: &rollover_model::HeurRequest,
+    ) -> rollover_model::HeurFacts {
+        use rollover_model::{HeurFacts, LibcFamily, SyscallAbi, SyscallSite, TruncationHit};
+        let has = |m: &[u8]| data.windows(m.len()).any(|w| w == m);
+        let sc = |name: &str, number, abi| SyscallSite {
+            name: name.into(),
+            number,
+            abi,
+            count: 1,
+        };
+        let mut h = HeurFacts::default();
+        if has(b"FAKE-MUSL-OLD") {
+            h.libc = Some(LibcFamily::Musl);
+            h.syscall_sites = 2;
+            h.syscalls = vec![sc("clock_gettime", 263, SyscallAbi::Time32)];
+        } else if has(b"FAKE-MUSL-NEW") {
+            h.libc = Some(LibcFamily::Musl);
+            h.syscall_sites = 2;
+            h.syscalls = vec![
+                sc("clock_gettime", 263, SyscallAbi::Time32),
+                sc("clock_gettime64", 403, SyscallAbi::Time64),
+            ];
+        } else if has(b"FAKE-GLIBC-STRIPPED") {
+            h.libc = Some(LibcFamily::Glibc);
+            h.syscall_sites = 2;
+            h.syscalls = vec![
+                sc("clock_gettime", 263, SyscallAbi::Time32),
+                sc("clock_gettime64", 403, SyscallAbi::Time64),
+            ];
+        } else if has(b"FAKE-GLIBC-LEGACY") {
+            h.libc = Some(LibcFamily::Glibc);
+            h.symbol_table = true;
+            h.legacy_calls = vec!["clock_gettime".into(), "setitimer".into()];
+        } else if has(b"FAKE-GLIBC-CXX") {
+            h.libc = Some(LibcFamily::Glibc);
+            h.symbol_table = true;
+            h.time64_calls = vec!["__clock_gettime64".into()];
+            h.legacy_library_calls = vec!["clock_gettime".into()];
+        } else if has(b"FAKE-TRUNC") {
+            h.truncations = vec![TruncationHit {
+                callee: "time".into(),
+                address: 0x1000,
+                instruction: "mov dword ptr [rip + 0x10], eax".into(),
+            }];
+        } else if has(b"FAKE-NTP") {
+            h.constants = vec![rollover_model::ConstantHit {
+                name: "ntp-unix-offset".into(),
+                value: 2_208_988_800,
+                offset: 0x40,
+                how: "data".into(),
+                count: 1,
+            }];
+        }
+        h
+    }
+}
+
+#[test]
+fn static_binaries_and_heuristic_rules_with_canned_facts() {
+    let t = Tree::new("heur");
+    let st = |marker: &[u8]| {
+        SynthElf {
+            e_type: 2,
+            interp: None,
+            needed: vec![],
+            no_dynamic: true,
+            rodata: marker.to_vec(),
+            ..SynthElf::default()
+        }
+        .build()
+    };
+    t.put("bin/musl-old", &st(b"FAKE-MUSL-OLD"))
+        .put("bin/musl-new", &st(b"FAKE-MUSL-NEW"))
+        .put("bin/glibc-stripped", &st(b"FAKE-GLIBC-STRIPPED"))
+        .put("bin/glibc-legacy", &st(b"FAKE-GLIBC-LEGACY"))
+        .put("bin/glibc-cxx", &st(b"FAKE-GLIBC-CXX"))
+        .put("bin/unknown", &st(b"nothing"))
+        .put(
+            "bin/trunc",
+            &prog(vec![g("time", "GLIBC_2.4")], b"FAKE-TRUNC"),
+        )
+        .put("bin/ntp", &prog(vec![g("puts", "GLIBC_2.4")], b"FAKE-NTP"))
+        .put("usr/sbin/gpsd", &prog(vec![g("puts", "GLIBC_2.4")], b""));
+    let kb = Kb::embedded().unwrap();
+    let r = scan(
+        &t.0,
+        &kb,
+        &ScanOptions {
+            reproducible: true,
+            heuristics: Some(heuristics::HeuristicsHandle(std::sync::Arc::new(
+                FakeHeuristics,
+            ))),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let verdict = |p: &str| {
+        let o = obj(&r, p);
+        (o.time_abi, rules(o))
+    };
+    assert_eq!(
+        verdict("bin/musl-old"),
+        (TimeAbi::Time32, vec!["RO-HEU-001"])
+    );
+    assert_eq!(obj(&r, "bin/musl-old").status, Status::AtRisk);
+    assert_eq!(
+        verdict("bin/musl-new"),
+        (TimeAbi::Time64, vec!["RO-HEU-002"])
+    );
+    assert_eq!(obj(&r, "bin/musl-new").status, Status::NoIssueFound);
+    // glibc >= 2.31 has both code paths: no decision without a symbol table.
+    assert_eq!(
+        verdict("bin/glibc-stripped"),
+        (TimeAbi::Unknown, vec!["RO-ABI-011"])
+    );
+    assert_eq!(
+        obj(&r, "bin/glibc-stripped").unknown_reason,
+        Some(rollover_model::UnknownReason::StaticUndecided)
+    );
+    assert_eq!(
+        verdict("bin/glibc-legacy"),
+        (TimeAbi::Time32, vec!["RO-HEU-001"])
+    );
+    assert_eq!(
+        verdict("bin/glibc-cxx"),
+        (TimeAbi::Mixed, vec!["RO-HEU-003"])
+    );
+    assert_eq!(
+        verdict("bin/unknown"),
+        (TimeAbi::Unknown, vec!["RO-ABI-011"])
+    );
+    assert!(rules(obj(&r, "bin/trunc")).contains(&"RO-HEU-004"));
+    assert_eq!(rules(obj(&r, "bin/ntp")), ["RO-NTP-002"]);
+    assert_eq!(rules(obj(&r, "usr/sbin/gpsd")), ["RO-GPS-001"]);
+    assert!(obj(&r, "bin/musl-old").heuristics.is_some());
+}

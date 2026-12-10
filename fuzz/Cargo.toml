@@ -15,6 +15,9 @@ rollover-elf = { path = "../crates/rollover-elf" }
 rollover-fs = { path = "../crates/rollover-fs" }
 rollover-image = { path = "../crates/rollover-image" }
 rollover-emu = { path = "../crates/rollover-emu" }
+rollover-heur = { path = "../crates/rollover-heur" }
+rollover-kb = { path = "../crates/rollover-kb" }
+rollover-model = { path = "../crates/rollover-model" }
 
 # Kept out of the main workspace: the targets need nightly Rust and libFuzzer.
 [workspace]
@@ -58,6 +61,20 @@ bench = false
 [[bin]]
 name = "confirm_logs"
 path = "fuzz_targets/confirm_logs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "heur_scan"
+path = "fuzz_targets/heur_scan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dwarf_summary"
+path = "fuzz_targets/dwarf_summary.rs"
 test = false
 doc = false
 bench = false
