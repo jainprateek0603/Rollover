@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod confirm;
+mod heur;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -100,6 +101,10 @@ struct ScanArgs {
     /// Merge dynamic evidence: a `rollover confirm --format json` file (repeatable).
     #[arg(long = "evidence")]
     evidence: Vec<PathBuf>,
+    /// Skip the heuristic stage (static binaries, syscall scan, uClibc-ng state,
+    /// truncation, NTP and GPS constants).
+    #[arg(long)]
+    no_heuristics: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -164,6 +169,9 @@ enum Command {
         #[arg(long)]
         config: Option<PathBuf>,
     },
+    /// Print the heuristic facts of ELF files as JSON (maintainer tool).
+    #[command(name = "__heur", hide = true)]
+    HeurDump { files: Vec<PathBuf> },
     /// Fake NTP server used inside the confirm sandbox.
     #[command(name = "__ntp-serve", hide = true)]
     NtpServe {
@@ -553,6 +561,7 @@ fn run_scan(a: ScanArgs) -> ExitCode {
                 return ExitCode::from(2);
             }
         },
+        heuristics: (!a.no_heuristics).then(|| heur::handle(&kb)),
     };
     let path = &a.path;
     let meta = match std::fs::metadata(path) {
@@ -729,6 +738,42 @@ fn rules_text(format: RulesFormat) -> String {
     }
 }
 
+fn heur_dump(files: &[PathBuf]) -> ExitCode {
+    let kb = match load_kb(None) {
+        Ok(k) => k,
+        Err(c) => return c,
+    };
+    let engine = heur::engine(&kb);
+    let all = rollover_model::HeurRequest {
+        syscalls: true,
+        fingerprint: true,
+        symbol_calls: true,
+        difftime: true,
+        constants: true,
+        truncation: true,
+    };
+    let mut out = serde_json::Map::new();
+    for f in files {
+        let data = match std::fs::read(f) {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("rollover: {}: {e}", f.display());
+                return ExitCode::from(3);
+            }
+        };
+        let facts = engine.analyse(&data, &all);
+        out.insert(
+            f.display().to_string(),
+            serde_json::to_value(facts).unwrap_or_default(),
+        );
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::Value::Object(out)).unwrap_or_default()
+    );
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
@@ -774,6 +819,7 @@ fn main() -> ExitCode {
             limit,
             command,
         } => confirm::ntp_serve(port, at, limit, &command),
+        Command::HeurDump { files } => heur_dump(&files),
         Command::Explain { rule } => match rule_info(&rule) {
             Some(info) => {
                 print!("{}", rollover_report::explain(info));

@@ -279,6 +279,121 @@ pub struct ElfFacts {
 }
 
 // ---------------------------------------------------------------------------------------
+// Heuristic facts (v0.5, rollover-heur; docs/ARCHITECTURE.md section 14)
+// ---------------------------------------------------------------------------------------
+
+/// What the heuristic stage should look at in one object.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HeurRequest {
+    /// Find system-call instructions and the numbers loaded before them.
+    pub syscalls: bool,
+    /// Look for C library markers (static binaries).
+    pub fingerprint: bool,
+    /// Direct calls to legacy and time64 C library functions (static binaries with a
+    /// symbol table).
+    pub symbol_calls: bool,
+    /// Width of `time_t` from the code of `difftime` (uClibc-ng library state).
+    pub difftime: bool,
+    /// NTP and GPS constants.
+    pub constants: bool,
+    /// 32-bit stores of a `time()` result (x86-64, AArch64).
+    pub truncation: bool,
+}
+
+impl HeurRequest {
+    pub fn any(&self) -> bool {
+        self.syscalls
+            || self.fingerprint
+            || self.symbol_calls
+            || self.difftime
+            || self.constants
+            || self.truncation
+    }
+}
+
+/// A time-related system call found by the syscall-number scan.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+pub struct SyscallSite {
+    /// Kernel name (`clock_gettime64`).
+    pub name: String,
+    pub number: u32,
+    pub abi: SyscallAbi,
+    /// Number of call sites with this number.
+    pub count: u64,
+}
+
+/// A constant of interest (NTP, GPS) found in an object.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+pub struct ConstantHit {
+    /// Knowledge-base name (`ntp-unix-offset`).
+    pub name: String,
+    pub value: u64,
+    /// File offset of the first hit.
+    pub offset: u64,
+    /// How it was found: `data` (stored word) or `code` (built by instructions).
+    pub how: String,
+    pub count: u64,
+}
+
+/// A 32-bit store of a 64-bit time value (truncation heuristic).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+pub struct TruncationHit {
+    /// Function whose result is truncated (`time`).
+    pub callee: String,
+    /// Virtual address of the store.
+    pub address: u64,
+    /// The store instruction as disassembled.
+    pub instruction: String,
+}
+
+/// Facts from the heuristic stage. Every field is a heuristic: see the limits in
+/// docs/RULES.md (RO-HEU) before relying on it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HeurFacts {
+    /// C library recognised from strings of a static binary.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub libc: Option<LibcFamily>,
+    /// The strings that identified it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub libc_markers: Vec<String>,
+    /// System-call instructions found.
+    pub syscall_sites: u64,
+    /// Of those, sites whose number could not be resolved.
+    pub syscall_unresolved: u64,
+    /// Time-related system calls with a resolved number.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub syscalls: Vec<SyscallSite>,
+    /// The object has a symbol table, so `legacy_calls`/`time64_calls` were looked for.
+    pub symbol_table: bool,
+    /// Legacy (32-bit `time_t`) C library functions called directly.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub legacy_calls: Vec<String>,
+    /// Time64 C library functions called directly.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub time64_calls: Vec<String>,
+    /// Legacy functions called only from C++ standard library code in the binary.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub legacy_library_calls: Vec<String>,
+    /// Width of `time_t` seen in the code of `difftime` (32 or 64).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub difftime_bits: Option<u8>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub constants: Vec<ConstantHit>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub truncations: Vec<TruncationHit>,
+    /// Limits hit and other remarks.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+impl HeurFacts {
+    /// True when any resolved system call has this class.
+    pub fn has_syscall(&self, abi: SyscallAbi) -> bool {
+        self.syscalls.iter().any(|s| s.abi == abi)
+    }
+}
+
+// ---------------------------------------------------------------------------------------
 // Knowledge-level enums
 // ---------------------------------------------------------------------------------------
 

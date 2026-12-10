@@ -1,0 +1,17 @@
+[package]
+name = "rollover-heur"
+description = "Disassembly heuristics for Rollover (Capstone is confined to this crate)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rollover-model.workspace = true
+goblin.workspace = true
+capstone = { version = "0.14", default-features = false, features = ["full", "std", "arch_arm", "arch_arm64", "arch_mips", "arch_powerpc", "arch_riscv", "arch_x86"] }

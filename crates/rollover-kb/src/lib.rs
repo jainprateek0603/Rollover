@@ -16,9 +16,15 @@ use sha2::{Digest, Sha256};
 pub const ABI_TOML: &str = include_str!("../../../data/abi.toml");
 pub const TIME_SYMBOLS_TOML: &str = include_str!("../../../data/time-symbols.toml");
 pub const TIMELINE_TOML: &str = include_str!("../../../data/timeline.toml");
+pub const SYSCALLS_TOML: &str = include_str!("../../../data/syscalls.toml");
 
 /// File names inside a knowledge-base directory, in hashing order.
-pub const FILES: [&str; 3] = ["abi.toml", "time-symbols.toml", "timeline.toml"];
+pub const FILES: [&str; 4] = [
+    "abi.toml",
+    "time-symbols.toml",
+    "timeline.toml",
+    "syscalls.toml",
+];
 
 #[derive(Debug)]
 pub struct KbError(pub String);
@@ -428,6 +434,113 @@ struct RawTimeline {
     baseline: Vec<Baseline>,
     runtime: Vec<RuntimeFact>,
     component: Vec<ComponentFact>,
+    #[serde(default)]
+    constant: Vec<ConstantFact>,
+    #[serde(default)]
+    time_consumer: Vec<TimeConsumer>,
+}
+
+/// A constant the heuristic stage looks for (docs/RESEARCH.md section 1 and 8).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConstantFact {
+    pub key: String,
+    /// `ntp` or `gps`.
+    pub group: String,
+    pub value: u64,
+    /// Width in bytes as stored (4 or 8).
+    pub width: u8,
+    pub note: String,
+    pub research: String,
+    pub source: String,
+    pub verified: String,
+}
+
+/// A program or driver that takes time from a GPS receiver (RO-GPS-001).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimeConsumer {
+    pub key: String,
+    pub note: String,
+    /// Paths inside the root file system that identify it (`usr/sbin/gpsd`).
+    #[serde(default)]
+    pub paths: Vec<String>,
+    /// Strings that identify it inside an ELF object.
+    #[serde(default)]
+    pub strings: Vec<String>,
+    pub research: String,
+    pub source: String,
+    pub verified: String,
+}
+
+/// One time-related system call of an ABI (data/syscalls.toml).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SyscallDef {
+    pub nr: u32,
+    pub name: String,
+    /// `time32`, `time64`, `native64` or `neutral`.
+    pub class: String,
+    pub category: String,
+}
+
+/// The time-related system calls of one ABI.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyscallTable {
+    pub id: String,
+    pub table: String,
+    pub syscalls: Vec<SyscallDef>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSyscallsMeta {
+    schema: String,
+    #[allow(dead_code)]
+    source: String,
+    #[allow(dead_code)]
+    kernel: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSyscalls {
+    meta: RawSyscallsMeta,
+    abi: Vec<SyscallTable>,
+}
+
+fn parse_syscalls(text: &str, abis: &[Abi]) -> Result<Vec<SyscallTable>, KbError> {
+    let raw: RawSyscalls =
+        toml::from_str(text).map_err(|e| KbError(format!("syscalls.toml: {e}")))?;
+    if raw.meta.schema != "rollover.syscalls/1" {
+        return err("syscalls.toml: unknown schema");
+    }
+    let mut seen = HashSet::new();
+    for t in &raw.abi {
+        if !abis.iter().any(|a| a.id == t.id) {
+            return err(format!("syscalls.toml: unknown ABI {}", t.id));
+        }
+        if !seen.insert(t.id.clone()) {
+            return err(format!("syscalls.toml: duplicate ABI {}", t.id));
+        }
+        let mut nrs = HashSet::new();
+        for d in &t.syscalls {
+            if !["time32", "time64", "native64", "neutral"].contains(&d.class.as_str()) {
+                return err(format!("syscalls.toml: {} {}: bad class", t.id, d.name));
+            }
+            if category(&d.category).is_none() {
+                return err(format!("syscalls.toml: {} {}: bad category", t.id, d.name));
+            }
+            if !nrs.insert(d.nr) {
+                return err(format!(
+                    "syscalls.toml: {} {}: duplicate number",
+                    t.id, d.nr
+                ));
+            }
+        }
+    }
+    Ok(raw.abi)
 }
 
 fn check_date(what: &str, d: &str) -> Result<(), KbError> {
@@ -466,6 +579,12 @@ pub struct Kb {
     pub baselines: Vec<Baseline>,
     pub runtimes: Vec<RuntimeFact>,
     pub components: Vec<ComponentFact>,
+    /// NTP and GPS constants (RO-NTP-002, heuristic stage).
+    pub constants: Vec<ConstantFact>,
+    /// GPS time consumers (RO-GPS-001).
+    pub time_consumers: Vec<TimeConsumer>,
+    /// Time-related system calls per ABI (data/syscalls.toml).
+    pub syscalls: Vec<SyscallTable>,
     pub version: String,
     pub sha256: String,
     /// `embedded` or the directory the files came from.
@@ -475,7 +594,13 @@ pub struct Kb {
 impl Kb {
     /// The knowledge base compiled into the binary.
     pub fn embedded() -> Result<Kb, KbError> {
-        Kb::from_texts(ABI_TOML, TIME_SYMBOLS_TOML, TIMELINE_TOML, "embedded")
+        Kb::from_texts(
+            ABI_TOML,
+            TIME_SYMBOLS_TOML,
+            TIMELINE_TOML,
+            SYSCALLS_TOML,
+            "embedded",
+        )
     }
 
     /// Loads `abi.toml`, `time-symbols.toml` and `timeline.toml` from `dir`.
@@ -488,15 +613,17 @@ impl Kb {
             &read(FILES[0])?,
             &read(FILES[1])?,
             &read(FILES[2])?,
+            &read(FILES[3])?,
             &dir.display().to_string(),
         )
     }
 
-    /// Parses and validates the three files.
+    /// Parses and validates the four files.
     pub fn from_texts(
         abi: &str,
         symbols: &str,
         timeline: &str,
+        syscalls: &str,
         source: &str,
     ) -> Result<Kb, KbError> {
         let abis = parse_abis(abi)?;
@@ -629,8 +756,36 @@ impl Kb {
             return err("timeline.toml: every entry needs `source` and `research`");
         }
 
+        for c in &tl.constant {
+            let what = format!("constant {}", c.key);
+            if !keys.insert(what.clone()) {
+                return err(format!("{what}: duplicate"));
+            }
+            if !["ntp", "gps"].contains(&c.group.as_str()) {
+                return err(format!("{what}: group must be ntp or gps"));
+            }
+            check_date(&what, &c.verified)?;
+            if c.source.trim().is_empty() || c.research.trim().is_empty() {
+                return err(format!("{what}: needs `source` and `research`"));
+            }
+        }
+        for c in &tl.time_consumer {
+            let what = format!("time-consumer {}", c.key);
+            if !keys.insert(what.clone()) {
+                return err(format!("{what}: duplicate"));
+            }
+            if c.paths.is_empty() && c.strings.is_empty() {
+                return err(format!("{what}: needs `paths` or `strings`"));
+            }
+            check_date(&what, &c.verified)?;
+            if c.source.trim().is_empty() || c.research.trim().is_empty() {
+                return err(format!("{what}: needs `source` and `research`"));
+            }
+        }
+        let syscall_tables = parse_syscalls(syscalls, &abis)?;
+
         let mut h = Sha256::new();
-        for (name, text) in FILES.iter().zip([abi, symbols, timeline]) {
+        for (name, text) in FILES.iter().zip([abi, symbols, timeline, syscalls]) {
             h.update(name.as_bytes());
             h.update([0]);
             h.update(text.as_bytes());
@@ -649,6 +804,9 @@ impl Kb {
             baselines: tl.baseline,
             runtimes: tl.runtime,
             components: tl.component,
+            constants: tl.constant,
+            time_consumers: tl.time_consumer,
+            syscalls: syscall_tables,
             version: tl.meta.version,
             sha256,
             source: source.to_owned(),
@@ -859,16 +1017,36 @@ mod tests {
     #[test]
     fn invalid_files_are_rejected() {
         let bad_abi = ABI_TOML.replacen("time = \"always64\"", "time = \"sometimes\"", 1);
-        assert!(Kb::from_texts(&bad_abi, TIME_SYMBOLS_TOML, TIMELINE_TOML, "t").is_err());
+        assert!(
+            Kb::from_texts(
+                &bad_abi,
+                TIME_SYMBOLS_TOML,
+                TIMELINE_TOML,
+                SYSCALLS_TOML,
+                "t"
+            )
+            .is_err()
+        );
         let bad_count = TIME_SYMBOLS_TOML.replacen("glibc_count = 92", "glibc_count = 91", 1);
-        assert!(Kb::from_texts(ABI_TOML, &bad_count, TIMELINE_TOML, "t").is_err());
+        assert!(Kb::from_texts(ABI_TOML, &bad_count, TIMELINE_TOML, SYSCALLS_TOML, "t").is_err());
         let bad_cat = TIME_SYMBOLS_TOML.replacen("category = \"interval\"", "category = \"x\"", 1);
-        assert!(Kb::from_texts(ABI_TOML, &bad_cat, TIMELINE_TOML, "t").is_err());
+        assert!(Kb::from_texts(ABI_TOML, &bad_cat, TIMELINE_TOML, SYSCALLS_TOML, "t").is_err());
         let bad_date = TIMELINE_TOML.replacen("verified = \"2026-12-09\"", "verified = \"Dec\"", 1);
-        assert!(Kb::from_texts(ABI_TOML, TIME_SYMBOLS_TOML, &bad_date, "t").is_err());
+        assert!(
+            Kb::from_texts(ABI_TOML, TIME_SYMBOLS_TOML, &bad_date, SYSCALLS_TOML, "t").is_err()
+        );
         let shadow = format!(
             "{ABI_TOML}\n[[abi]]\nid = \"late\"\nclass = 64\nmachine = 62\ntime = \"always64\"\n"
         );
-        assert!(Kb::from_texts(&shadow, TIME_SYMBOLS_TOML, TIMELINE_TOML, "t").is_err());
+        assert!(
+            Kb::from_texts(
+                &shadow,
+                TIME_SYMBOLS_TOML,
+                TIMELINE_TOML,
+                SYSCALLS_TOML,
+                "t"
+            )
+            .is_err()
+        );
     }
 }

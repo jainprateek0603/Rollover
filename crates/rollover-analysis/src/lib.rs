@@ -9,6 +9,7 @@ pub mod catalogue;
 pub mod classify;
 pub mod config;
 pub mod glob;
+pub mod heuristics;
 pub mod image;
 pub mod inventory;
 pub mod link;
@@ -46,6 +47,8 @@ pub struct ScanOptions {
     pub suppressions: Vec<config::Suppression>,
     /// Dynamic probe results to merge (`rollover scan --evidence`, v0.4).
     pub dynamic: Vec<rollover_model::ProbeResult>,
+    /// Heuristic stage (v0.5); `None` runs without it.
+    pub heuristics: Option<heuristics::HeuristicsHandle>,
 }
 
 impl Default for ScanOptions {
@@ -56,6 +59,7 @@ impl Default for ScanOptions {
             reproducible: false,
             suppressions: Vec::new(),
             dynamic: Vec::new(),
+            heuristics: None,
         }
     }
 }
@@ -102,7 +106,13 @@ pub fn scan_target(
     let elf_opts = ElfOptions {
         needles: needles(kb),
     };
-    let inv = inventory::build(path, &opts.walk, opts.max_file_size, &elf_opts)?;
+    let inv = inventory::build(
+        path,
+        &opts.walk,
+        opts.max_file_size,
+        &elf_opts,
+        opts.heuristics.as_ref().map(|h| &*h.0),
+    )?;
 
     // ABI per object.
     let abis: Vec<Option<&rollover_kb::Abi>> = inv

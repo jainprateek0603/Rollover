@@ -13,7 +13,9 @@ use std::sync::Mutex;
 use rayon::prelude::*;
 use rollover_elf::{Options as ElfOptions, parse};
 use rollover_fs::{EntryKind, OpenError, SafeRoot, TreeIndex, WalkLimits, sha256_hex};
-use rollover_model::{ElfFacts, FileIssue, InputKind, IssueKind, PathText, Statistics};
+use rollover_model::{ElfFacts, FileIssue, HeurFacts, InputKind, IssueKind, PathText, Statistics};
+
+use crate::heuristics::{self, Heuristics};
 
 /// One unique ELF file (all paths with the same content).
 #[derive(Debug)]
@@ -23,6 +25,8 @@ pub struct Object {
     pub sha256: String,
     pub size: u64,
     pub facts: ElfFacts,
+    /// Heuristic facts (v0.5), when the stage ran.
+    pub heur: Option<HeurFacts>,
 }
 
 pub struct Inventory {
@@ -42,6 +46,7 @@ enum Outcome {
         sha256: String,
         size: u64,
         facts: Option<Box<ElfFacts>>,
+        heur: Option<HeurFacts>,
     },
     Issue(Vec<u8>, IssueKind, String),
 }
@@ -71,10 +76,11 @@ pub fn build(
     walk: &WalkLimits,
     max_file_size: u64,
     elf_opts: &ElfOptions,
+    heur: Option<&dyn Heuristics>,
 ) -> std::io::Result<Inventory> {
     let meta = std::fs::metadata(path)?;
     if !meta.is_dir() {
-        return single_file(path, max_file_size, elf_opts);
+        return single_file(path, max_file_size, elf_opts, heur);
     }
     let root = SafeRoot::open(path)?;
     let w = root.walk(walk);
@@ -148,17 +154,22 @@ pub fn build(
             } else {
                 None
             };
+            let heur = match (heur, &facts) {
+                (Some(h), Some(f)) => heuristics::run(h, &data, f),
+                _ => None,
+            };
             Outcome::Elf {
                 paths,
                 sha256,
                 size: data.len() as u64,
                 facts,
+                heur,
             }
         })
         .collect();
 
     // Merge identical content.
-    type Merged = (Vec<Vec<u8>>, u64, Option<Box<ElfFacts>>);
+    type Merged = (Vec<Vec<u8>>, u64, Option<Box<ElfFacts>>, Option<HeurFacts>);
     let mut by_hash: BTreeMap<String, Merged> = BTreeMap::new();
     for o in outcomes {
         match o {
@@ -174,12 +185,16 @@ pub fn build(
                 sha256,
                 size,
                 facts,
+                heur,
             } => {
                 stats.elf_files += paths.len() as u64;
-                let e = by_hash.entry(sha256).or_insert((Vec::new(), size, None));
+                let e = by_hash
+                    .entry(sha256)
+                    .or_insert((Vec::new(), size, None, None));
                 e.0.extend(paths);
                 if facts.is_some() {
                     e.2 = facts;
+                    e.3 = heur;
                 }
             }
         }
@@ -187,7 +202,7 @@ pub fn build(
     // Content whose only parse attempt failed: the failure is an issue already; list
     // the other paths with that content too.
     let mut objects = Vec::new();
-    for (sha256, (mut paths, size, facts)) in by_hash {
+    for (sha256, (mut paths, size, facts, heur)) in by_hash {
         paths.sort();
         match facts {
             Some(facts) => objects.push(Object {
@@ -195,6 +210,7 @@ pub fn build(
                 sha256,
                 size,
                 facts: *facts,
+                heur,
             }),
             None => {
                 for p in paths {
@@ -225,6 +241,7 @@ fn single_file(
     path: &Path,
     max_file_size: u64,
     elf_opts: &ElfOptions,
+    heur: Option<&dyn Heuristics>,
 ) -> std::io::Result<Inventory> {
     use std::io::Read;
     use std::os::unix::ffi::OsStrExt;
@@ -278,11 +295,13 @@ fn single_file(
         match parse_isolated(&data, elf_opts) {
             Ok(facts) => {
                 stats.unique_elf = 1;
+                let heur = heur.and_then(|h| heuristics::run(h, &data, &facts));
                 objects.push(Object {
                     paths: vec![name],
                     sha256: sha256_hex(&data),
                     size: data.len() as u64,
                     facts,
+                    heur,
                 });
             }
             Err((kind, detail)) => issues.push(issue(&name, kind, detail)),
