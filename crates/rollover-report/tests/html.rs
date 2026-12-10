@@ -248,6 +248,7 @@ fn report() -> Report {
             detail: HOSTILE.into(),
         }],
         suppressions: vec![],
+        dynamic: vec![],
         statistics: Statistics::default(),
     }
 }

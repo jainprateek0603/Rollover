@@ -181,6 +181,24 @@ pub fn evidence_text(e: &Evidence) -> String {
             s(&path.text),
             s(detail)
         ),
+        Evidence::Dynamic {
+            probe,
+            outcome,
+            expected,
+            observed,
+            log,
+        } => format!(
+            "dynamic probe {} {}: expected {}, observed {}{}",
+            s(probe),
+            kebab(outcome),
+            s(expected),
+            s(observed),
+            if log.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", s(log))
+            }
+        ),
     }
 }
 

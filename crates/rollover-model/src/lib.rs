@@ -17,6 +17,8 @@ pub const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Identifier of the JSON report format.
 pub const REPORT_SCHEMA: &str = "rollover.report/1";
+/// Schema identifier of `rollover confirm` JSON output (v0.4).
+pub const CONFIRM_SCHEMA: &str = "rollover.confirm/1";
 
 // ---------------------------------------------------------------------------------------
 // Byte strings
@@ -89,7 +91,7 @@ impl JsonSchema for ByteStr {
 
 /// A path in the report: lossy text plus the exact bytes in base64 when the path is not
 /// valid UTF-8 (docs/THREAT-MODEL.md T7).
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 pub struct PathText {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -562,6 +564,15 @@ pub enum Evidence {
         path: PathText,
         detail: String,
     },
+    /// A dynamic probe of `rollover confirm` (v0.4): what was expected and observed.
+    Dynamic {
+        probe: String,
+        outcome: ProbeOutcome,
+        expected: String,
+        observed: String,
+        /// Short log: commands, virtual times, clock events.
+        log: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -582,6 +593,101 @@ pub struct Finding {
 // ---------------------------------------------------------------------------------------
 // Report
 // ---------------------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------------------
+// Dynamic confirmation (v0.4)
+// ---------------------------------------------------------------------------------------
+
+/// Result of one dynamic probe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProbeOutcome {
+    /// The program behaved correctly past the rollover.
+    Pass,
+    /// The program behaved wrongly past the rollover (an RO-DYN finding).
+    Fail,
+    /// No conclusion: the program, the control run or the shim did not work, or a limit
+    /// was hit.
+    Inconclusive,
+}
+
+/// Which time ABI a guest system call belongs to.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum SyscallAbi {
+    /// Legacy call with 32-bit times on a 32-bit guest (`clock_gettime`, `gettimeofday`).
+    Time32,
+    /// `*_time64` call of a 32-bit guest.
+    Time64,
+    /// Call of a 64-bit guest (times are 64-bit).
+    Native,
+}
+
+/// How often a guest made one time-related system call (from QEMU's `-strace`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SyscallCount {
+    pub name: String,
+    pub abi: SyscallAbi,
+    pub count: u64,
+}
+
+/// One execution of a guest program within a probe.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProbeRun {
+    /// `control` (before 2038, checks the method) or `test`.
+    pub role: String,
+    /// Arguments after the program name.
+    pub args: Vec<String>,
+    /// Virtual wall-clock time at the start, in seconds since the epoch; `None`: host time.
+    pub at: Option<i64>,
+    /// Exit status; `None` when killed (limit, signal).
+    pub exit: Option<i32>,
+    /// The sandbox stopped the run (wall clock or output limits).
+    pub limit: Option<String>,
+    /// Standard output (at most 4 KiB, control characters replaced).
+    pub stdout: String,
+    /// Standard error (at most 4 KiB, control characters replaced).
+    pub stderr: String,
+    /// Clock reads, sets and slews logged by the shim (at most 64).
+    pub clock_events: Vec<String>,
+    /// Time-related guest system calls.
+    pub syscalls: Vec<SyscallCount>,
+}
+
+/// Result of one probe of `rollover confirm`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProbeResult {
+    /// `epoch`, `clock`, `filetime`, `ntp` or `bin`.
+    pub probe: String,
+    /// RO-DYN rule the probe confirms or contradicts.
+    pub rule: String,
+    /// Program run, as a path inside the root file system (`/bin/busybox`).
+    pub program: PathText,
+    /// `argv[0]` given to the program (the applet name for BusyBox).
+    pub argv0: String,
+    /// QEMU executable used.
+    pub qemu: String,
+    pub outcome: ProbeOutcome,
+    pub expected: String,
+    pub observed: String,
+    /// Why the outcome was chosen.
+    pub detail: String,
+    pub runs: Vec<ProbeRun>,
+}
+
+/// Output of `rollover confirm` (`schema: "rollover.confirm/1"`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ConfirmReport {
+    pub schema: String,
+    pub tool_version: String,
+    /// The root file system as given on the command line.
+    pub rootfs: PathText,
+    /// QEMU version line (`qemu-arm version 8.2.2 ...`) of the first QEMU used.
+    pub qemu_version: Option<String>,
+    pub probes: Vec<ProbeResult>,
+}
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Report {
@@ -605,6 +711,9 @@ pub struct Report {
     pub issues: Vec<FileIssue>,
     /// Suppressions from the configuration and how many findings each one matched.
     pub suppressions: Vec<SuppressionUse>,
+    /// Dynamic probe results merged with `--evidence` (v0.4).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dynamic: Vec<ProbeResult>,
     pub statistics: Statistics,
 }
 

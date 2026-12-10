@@ -3,6 +3,13 @@
   "title": "Report",
   "type": "object",
   "properties": {
+    "dynamic": {
+      "description": "Dynamic probe results merged with `--evidence` (v0.4).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ProbeResult"
+      }
+    },
     "findings": {
       "description": "Findings about the input as a whole (C library, kernel, baseline, limitations).",
       "type": "array",
@@ -615,6 +622,40 @@
             "version",
             "path",
             "detail"
+          ]
+        },
+        {
+          "description": "A dynamic probe of `rollover confirm` (v0.4): what was expected and observed.",
+          "type": "object",
+          "properties": {
+            "expected": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "dynamic"
+            },
+            "log": {
+              "description": "Short log: commands, virtual times, clock events.",
+              "type": "string"
+            },
+            "observed": {
+              "type": "string"
+            },
+            "outcome": {
+              "$ref": "#/$defs/ProbeOutcome"
+            },
+            "probe": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "probe",
+            "outcome",
+            "expected",
+            "observed",
+            "log"
           ]
         }
       ]
@@ -1476,6 +1517,156 @@
         "text"
       ]
     },
+    "ProbeOutcome": {
+      "description": "Result of one dynamic probe.",
+      "oneOf": [
+        {
+          "description": "The program behaved correctly past the rollover.",
+          "type": "string",
+          "const": "pass"
+        },
+        {
+          "description": "The program behaved wrongly past the rollover (an RO-DYN finding).",
+          "type": "string",
+          "const": "fail"
+        },
+        {
+          "description": "No conclusion: the program, the control run or the shim did not work, or a limit\nwas hit.",
+          "type": "string",
+          "const": "inconclusive"
+        }
+      ]
+    },
+    "ProbeResult": {
+      "description": "Result of one probe of `rollover confirm`.",
+      "type": "object",
+      "properties": {
+        "argv0": {
+          "description": "`argv[0]` given to the program (the applet name for BusyBox).",
+          "type": "string"
+        },
+        "detail": {
+          "description": "Why the outcome was chosen.",
+          "type": "string"
+        },
+        "expected": {
+          "type": "string"
+        },
+        "observed": {
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/ProbeOutcome"
+        },
+        "probe": {
+          "description": "`epoch`, `clock`, `filetime`, `ntp` or `bin`.",
+          "type": "string"
+        },
+        "program": {
+          "description": "Program run, as a path inside the root file system (`/bin/busybox`).",
+          "$ref": "#/$defs/PathText"
+        },
+        "qemu": {
+          "description": "QEMU executable used.",
+          "type": "string"
+        },
+        "rule": {
+          "description": "RO-DYN rule the probe confirms or contradicts.",
+          "type": "string"
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProbeRun"
+          }
+        }
+      },
+      "required": [
+        "probe",
+        "rule",
+        "program",
+        "argv0",
+        "qemu",
+        "outcome",
+        "expected",
+        "observed",
+        "detail",
+        "runs"
+      ]
+    },
+    "ProbeRun": {
+      "description": "One execution of a guest program within a probe.",
+      "type": "object",
+      "properties": {
+        "args": {
+          "description": "Arguments after the program name.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "at": {
+          "description": "Virtual wall-clock time at the start, in seconds since the epoch; `None`: host time.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "clock_events": {
+          "description": "Clock reads, sets and slews logged by the shim (at most 64).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "exit": {
+          "description": "Exit status; `None` when killed (limit, signal).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "limit": {
+          "description": "The sandbox stopped the run (wall clock or output limits).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "description": "`control` (before 2038, checks the method) or `test`.",
+          "type": "string"
+        },
+        "stderr": {
+          "description": "Standard error (at most 4 KiB, control characters replaced).",
+          "type": "string"
+        },
+        "stdout": {
+          "description": "Standard output (at most 4 KiB, control characters replaced).",
+          "type": "string"
+        },
+        "syscalls": {
+          "description": "Time-related guest system calls.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SyscallCount"
+          }
+        }
+      },
+      "required": [
+        "role",
+        "args",
+        "at",
+        "exit",
+        "limit",
+        "stdout",
+        "stderr",
+        "clock_events",
+        "syscalls"
+      ]
+    },
     "Risk": {
       "type": "string",
       "enum": [
@@ -1833,6 +2024,48 @@
         "path",
         "reason",
         "matched"
+      ]
+    },
+    "SyscallAbi": {
+      "description": "Which time ABI a guest system call belongs to.",
+      "oneOf": [
+        {
+          "description": "Legacy call with 32-bit times on a 32-bit guest (`clock_gettime`, `gettimeofday`).",
+          "type": "string",
+          "const": "time32"
+        },
+        {
+          "description": "`*_time64` call of a 32-bit guest.",
+          "type": "string",
+          "const": "time64"
+        },
+        {
+          "description": "Call of a 64-bit guest (times are 64-bit).",
+          "type": "string",
+          "const": "native"
+        }
+      ]
+    },
+    "SyscallCount": {
+      "description": "How often a guest made one time-related system call (from QEMU's `-strace`).",
+      "type": "object",
+      "properties": {
+        "abi": {
+          "$ref": "#/$defs/SyscallAbi"
+        },
+        "count": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "abi",
+        "count"
       ]
     },
     "SystemInfo": {
