@@ -100,15 +100,13 @@ fn first_use(arch: Arch, i: &Ins) -> Option<bool> {
             if ops.iter().any(|o| o == "rax" || o.contains("rax")) {
                 return Some(false);
             }
-            if ops.iter().skip(1).any(|o| o == "eax") {
-                // Any other 32-bit read of the low half.
-                return Some(true);
-            }
             if ops
                 .iter()
                 .any(|o| o == "ax" || o == "al" || o == "ah" || o == "eax")
             {
-                // Byte or word extraction (hashing the time) or a write: not a stored time.
+                // A 32-bit comparison or arithmetic, byte extraction (hashing the time)
+                // or a write: not a store of the time (only stores, copies and sign
+                // extensions count, see RO-HEU-004).
                 return Some(false);
             }
             None
@@ -136,7 +134,8 @@ fn first_use(arch: Arch, i: &Ins) -> Option<bool> {
                 return Some(false);
             }
             if ops.iter().any(|o| o == "w0") {
-                return Some(true);
+                // A 32-bit comparison or arithmetic, not a store.
+                return Some(false);
             }
             None
         }
