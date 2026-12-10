@@ -1,10 +1,12 @@
 # Rollover architecture
 
-Status: v0.3 (milestone M3) implements sections 5-11 for root file system directories,
+Status: v0.4 (milestone M4) implements sections 5-13 for root file system directories,
 single ELF files and firmware images (section 13: sandboxed unblob, root discovery,
-kernel, file systems, time-zone data, component versions), with SARIF output and
-`rollover diff`; dynamic confirmation (12) and heuristics (14) are not built yet.
-Sections 8.9, 8.10 and 13.1 list how v0.1-v0.3 settle details this design leaves open.
+kernel, file systems, time-zone data, component versions), with SARIF output,
+`rollover diff` and dynamic confirmation (section 12: `rollover confirm` under
+qemu-user with the clock shim); heuristics (14) are not built yet.
+Sections 8.9, 8.10, 12.1 and 13.1 list how v0.1-v0.4 settle details this design leaves
+open.
 Facts referenced here are verified in
 [RESEARCH.md](RESEARCH.md); the reasons behind major choices are in
 [IDEA-REVIEW.md](IDEA-REVIEW.md) and section 15.
@@ -125,12 +127,13 @@ rollover/
     rollover-image    kernel banner/config, file-system superblocks, TZif, component
                       versions (v0.3)
     rollover-unpack   unblob adapter, chunk report, root-file-system discovery (v0.3)
-    rollover-sandbox  bubblewrap command builder, limits, watchdog (v0.3; seccomp in v2)
-    -- v2 --
+    rollover-sandbox  bubblewrap command builder, limits, watchdog (v0.3); seccomp
+                      deny-list, uid change for execution jobs (v0.4)
     rollover-emu      qemu-user runner, time shim control, probes, strace parser, fake NTP
+                      (v0.4)
     -- v3 --
     rollover-heur     disassembly heuristics (capstone; C dependency isolated here)
-  shim/               (v2) small C LD_PRELOAD library for host-side qemu (own code)
+  shim/               (v0.4) small C LD_PRELOAD library for host-side qemu (own code)
   data/               knowledge base (TOML)
   tools/              kbgen.py and other maintainer tools
   corpus/             recipes for the ground-truth corpus (no third-party binaries committed)
@@ -140,7 +143,7 @@ rollover/
 
 Dependency rules: `model` and `sandbox` depend on nothing internal; `fs`, `elf`, `kb`,
 `image` depend only on `model`; `analysis` depends on those; `unpack` depends on `model`,
-`image` and `sandbox`; `report` depends on `model`; only `cli` wires everything
+`image` and `sandbox`; `emu` depends on `model` and `sandbox`; `report` depends on `model`; only `cli` wires everything
 (`tools/check-deps.py` checks this in CI). All crates use `#![forbid(unsafe_code)]`; system calls go through `rustix`.
 Start with fewer crates if convenient, but keep these module boundaries.
 
@@ -417,7 +420,8 @@ rollover schema                                                       (v0.2)
 rollover kb (list | show <KEY> | verify)
 rollover diff <OLD.json> <NEW.json> [--format text|json]              (v0.3)
 rollover unpack <IMAGE> -o <DIR> [--format text|json] [--config FILE] (v0.3, sandboxed)
-rollover confirm <ROOTFS> --probe <epoch|clock|filetime|ntp|bin:PATH> [--at <RFC3339>]  (v2)
+rollover confirm <ROOTFS> --probe <epoch|clock|filetime|ntp|bin:PATH>... [--at <RFC3339>]
+                 [--qemu-dir DIR] [--timeout S] [--format text|json] [-o FILE]       (v0.4)
 ```
 
 `PATH` may be a directory, an ELF file or a firmware image (any other file). `--rootfs`
@@ -448,8 +452,9 @@ Goal: raise confidence in static findings, or add counter-evidence, by observing
   QEMU's 32-bit conversion, which truncates much as the kernel does. Known gap:
   absolute-deadline waits pass the guest's time to the host kernel unshifted; probes avoid
   them and timeouts mark "inconclusive".
-  **Spike in M4 must confirm the QEMU code paths before this design is final.** Fallback:
-  full-system QEMU with `-rtc base=<date>` when the image boots.
+  The M4 spike confirmed the QEMU code paths ([SPIKE-QEMU-TIME.md](SPIKE-QEMU-TIME.md));
+  D8 is accepted. Fallback, not built: full-system QEMU with `-rtc base=<date>` when the
+  image boots.
 - **Probes** (use the image's own tools):
 
 | Probe | Command (example) | Clock shift | Pass | Fail |
@@ -461,6 +466,58 @@ Goal: raise confidence in static findings, or add counter-evidence, by observing
 | bin | `<path> --version` at 2037 vs 2039 | yes | identical | differs (reported, low specificity) |
 
 Results attach to the matching findings as `Dynamic` evidence.
+
+### 12.1 How v0.4 settles open details
+
+- **Execution sandbox** (`rollover-sandbox`, jobs with `seccomp` and `drop_root`): the
+  unpack sandbox of 13.1 plus a classic-BPF seccomp filter passed to bubblewrap as an
+  inherited descriptor (`--seccomp FD`): system calls of a foreign architecture (on
+  x86-64: `int 0x80` and x32) kill the process; `EPERM` for `ptrace`,
+  `process_vm_readv/writev`, `kcmp`, `mount`, `umount2`, `pivot_root`, `chroot`, the new
+  mount API, `setns`, `unshare`, module and kexec loading, keyrings, `bpf`,
+  `perf_event_open`, `userfaultfd`, handle-based opens, `fanotify_init`,
+  `lookup_dcookie`, `io_uring_*`, swap, `reboot`, `acct`, `quotactl`, `syslog`,
+  `vhangup`, `settimeofday`, `clock_settime`, `iopl`, `ioperm`, and `clone` with a
+  namespace flag; `ENOSYS` for `clone3`. Hosts other than x86-64 and AArch64 have no
+  filter, and `confirm` refuses to run there. When Rollover runs as root, bubblewrap is
+  started through `setpriv --reuid 65534 --regid 65534 --clear-groups`, so the sandbox
+  user is 65534 outside as well and `RLIMIT_NPROC` applies. Limits per run: wall clock
+  20 s (`--timeout`), CPU 30 s, address space 8 GiB (QEMU reserves 4 GiB for a 32-bit
+  guest and does not start below 6 GiB), 64 processes, 64 MiB per file, 256 open files,
+  64 MiB `/tmp`; output: the copied root plus 256 MiB and 10,000 entries.
+- **Layout inside**: `/work` (writable, watched) holds `root/`, a copy of the analysed
+  root made without following links (special files skipped, set-ID bits dropped, at most
+  2 GiB and 200,000 entries), and `logs/`; `/rollover` (read-only) holds the shim, the
+  QEMU executable used and, for the `ntp` probe, a copy of the `rollover` executable.
+  `Confirmer::new` runs `true` with the full settings first and refuses (exit status 3)
+  when that fails or when the shim was not built.
+- **Guest run**: `/rollover/qemu-<arch> -L /work/root -U LD_PRELOAD -U ROLLOVER_* -d
+  strace -D /work/logs/strace-N.log -0 <applet> /work/root/<program> <args>`, with
+  `LD_PRELOAD=/rollover/rollover-timeshim.so`, `ROLLOVER_TIME_AT`, a shim log and a shared
+  clock-state file. QEMU is chosen from the program's ELF header (`e_machine`, class,
+  byte order, MIPS `EF_MIPS_ABI2`) and must be dynamically linked for the clock-shift
+  probes. Tools are looked up in `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin` of the root,
+  following links inside the root only (BusyBox applet links give the program and
+  `argv[0]`). QEMU 8.2.2 maps absolute guest paths into `-L` for some calls only (not for
+  `statx`), so the `filetime` probe uses a relative file name with the working directory
+  in the root's `/tmp`.
+- **Probes**: each makes a control run before the rollover (epoch `@2147483647`, clock
+  and file time 2147480000, NTP era 0 at 2030-01-01) and is `inconclusive` when the
+  control does not give the expected answer, when a run hits a limit, or when the tool
+  is missing; `filetime` cross-checks a wrong `stat -c %Y` with `date -r`. The fake NTP
+  server (`rollover __ntp-serve`, inside the sandbox, `127.0.0.1:12300`, no capability
+  needed) answers every mode-3 request with stratum 1 and the transmit time; the client's
+  virtual clock starts one hour behind the server so that it must step; the outcome comes
+  from the shim's `set` events.
+- **Evidence**: `rollover confirm --format json` writes `rollover.confirm/1` (probe,
+  rule, program, outcome, expected, observed, runs with exit status, output, clock
+  events and time-related guest system calls from `-strace`, including the
+  `Unknown syscall 4xx` lines QEMU prints for some time64 calls). `rollover scan
+  --evidence FILE` adds the RO-DYN finding of a failed probe to the object that ran (or
+  to the report-level findings), adds `dynamic` evidence to the object's findings about
+  the same rollover for a passed probe, and lists all probes in `report.dynamic`.
+  Logs and outputs are produced inside the sandbox and can be forged by hostile firmware
+  (THREAT-MODEL T8); a pass never removes a static finding.
 
 ## 13. Firmware images (v2)
 
@@ -493,7 +550,8 @@ Results attach to the matching findings as `Dynamic` evidence.
   namespace dies with it). Defaults: 600 s, 4 GiB, 200,000 entries, 1 GiB per file,
   600 CPU s and 4 GiB address space per process, 1,024 open files, 256 processes,
   512 MiB `/tmp`. `Sandbox::new` runs `true` in a sandbox first and fails if that does
-  not work; Rollover then refuses to unpack (exit status 3). No seccomp filter yet (M4).
+  not work; Rollover then refuses to unpack (exit status 3). The unpack sandbox has no
+  seccomp filter; the execution sandbox of 12.1 has one.
 - **unblob** runs as `unblob --extract-dir /out/extract --depth 10 --process-num 1
   --report /out/unblob-report.json --log /out/unblob.log /in/image`, its own Landlock
   sandbox left on. The report (at most 256 MiB) gives chunks (`ChunkReport`:
@@ -576,7 +634,7 @@ Results attach to the matching findings as `Dynamic` evidence.
 | D5 | Static analysis never executes code | accepted | safety; execution only via `confirm` in a sandbox |
 | D6 | unblob as an external, sandboxed process | accepted | best extraction coverage; its own sandbox limits writes only |
 | D7 | bubblewrap for the sandbox | accepted (M3) | widely packaged, unprivileged, refuses cleanly where user namespaces are disabled; `prlimit` for rlimits because setting them in the child needs `unsafe` (`pre_exec`); native namespaces later if needed |
-| D8 | Host-side clock shim on dynamic qemu-user; full-system QEMU fallback | proposed | only workable way to shift `CLOCK_REALTIME`; gated by the M4 spike |
+| D8 | Host-side clock shim on dynamic qemu-user; full-system QEMU fallback | accepted (M4) | only workable way to shift `CLOCK_REALTIME`; the M4 spike measured that every guest wall-clock read and set on arm, i386 and mips reaches the shim, absolute waits and kernel timestamps do not ([SPIKE-QEMU-TIME.md](SPIKE-QEMU-TIME.md)); fallback not built |
 | D9 | Capstone only in `rollover-heur` | proposed | keeps the C dependency out of v1 |
 | D10 | License MIT OR Apache-2.0 | accepted | Rust ecosystem convention; permissive |
 | D11 | Rust edition 2024, MSRV pinned in `Cargo.toml` | proposed | |

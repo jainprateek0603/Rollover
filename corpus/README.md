@@ -18,6 +18,10 @@ built here is committed; `corpus/out/` and `corpus/toolchains/` are ignored by g
 | `firmware/` | sources of the stand-ins for BusyBox, gpsd and mke2fs in the synthetic images: they reproduce the version strings Rollover reads and nothing else |
 | `firmware.py` | builds two synthetic OpenWrt-like images (uImage with LZMA payload, SquashFS root, ext4 data partition) from the musl 1.1.24 and 1.2.5 armv7 toolchains into `out/firmware/` |
 | `openwrt.py` | downloads real OpenWrt 21.02.7 and 22.03.5 `armvirt/32` root file system images (names and SHA-256 from the release `sha256sums`) into `out/openwrt/` and runs `evaluate-firmware.py` on them; prints "skipped" when downloads.openwrt.org is unreachable (`--require` fails instead) |
+| `spike/` | M4 spike: `timepaths.c` (guest time paths) and `run.py` (runs it under qemu-user with and without the clock shim on the arm, i386 and mips toolchains; results in `out/spike/`; see docs/SPIKE-QEMU-TIME.md) |
+| `dynprobe/minibox.c` | multi-call `date`/`touch`/`stat`/`ntpd` with the C library's own time code, for the `rollover confirm` evaluation (`-DNTP_NAIVE`: NTP client without era handling) |
+| `fetch-busybox.py` | downloads Ubuntu's static BusyBox for armhf and i386 (22.04 and 24.04), pinned by SHA-256, into `out/busybox/` |
+| `evaluate-dynamic.py` | M4 acceptance: `rollover confirm` probe outcomes per toolchain, flag set and NTP client variant, on real BusyBox binaries, and the `--evidence` merge; writes `out/dynamic/evaluation.json` |
 | `evaluate-firmware.py` | M3 acceptance: the upgrade pair (synthetic, or real images with `--old`/`--new`) and four extraction bombs built at run time; writes `out/firmware/evaluation.json` |
 
 Python 3.12 or later, standard library only.
@@ -41,6 +45,21 @@ python3 corpus/firmware.py
 cargo build --release && python3 corpus/evaluate-firmware.py
 # with real images: python3 corpus/evaluate-firmware.py --old OLD.bin --new NEW.bin
 ```
+
+M4 (dynamic confirmation; needs bubblewrap and the dynamically linked `qemu-user`):
+
+```sh
+sudo apt-get install bubblewrap qemu-user
+python3 corpus/fetch-toolchains.py bootlin-armv7-eabihf-glibc bootlin-armv7-eabihf-musl \
+    bootlin-armv7-eabihf-musl-old bootlin-armv7-eabihf-uclibc bootlin-x86-i686-musl \
+    bootlin-mips32el-uclibc bootlin-mips32el-uclibc-old bootlin-mips32-glibc
+python3 corpus/fetch-busybox.py
+cargo build --release && python3 corpus/evaluate-dynamic.py
+python3 corpus/spike/run.py     # the spike measurement
+```
+
+Never run `corpus/spike/timepaths.c` with `--set` outside a sandbox without
+capabilities: as root and without the shim it sets the host clock.
 
 unblob needs `sasquatch` for SquashFS; `tools/sasquatch-compat.sh` stands in for it with
 the distribution's `unsquashfs` on test machines (standard little-endian SquashFS only).

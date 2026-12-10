@@ -34,10 +34,10 @@ author knows Rollover's source code.
 | T5 | Sparse or enormous files exhaust time or disk | B1 | `--max-file-size`; read headers lazily; never copy input in static mode; loader configuration files capped at 1 MiB each and 256 files (include loops read each file once); glob matching of `include` patterns is linear dynamic programming, patterns over 1 KiB match nothing; load scopes capped at 4,096 objects | tests; `loader_config` fuzz target |
 | T6 | File names with markup or control characters inject into HTML or terminals | B2 | Auto-escaping templates, no raw HTML from input, CSP `default-src 'none'`, no JavaScript; terminal output strips control characters | snapshot tests with hostile names |
 | T7 | Non-UTF-8 names break JSON or hide files | B2 | Paths kept as bytes; JSON carries lossy text plus base64 | tests |
-| T8 | Input forges results (e.g. fake version strings to look fixed) | B1 | Version strings are Medium/Low confidence unless backed by symbols; evidence shown verbatim so humans can judge; dynamic probes can contradict | rule tests |
+| T8 | Input forges results (e.g. fake version strings to look fixed, or a probed program that prints the expected answer or writes fake clock events into the shim's log, which lives inside the sandbox) | B1, B3 | Version strings are Medium/Low confidence unless backed by symbols; evidence shown verbatim so humans can judge; dynamic probes can contradict; a passing probe never removes or downgrades a static finding | rule tests; `rollover-analysis` dynamic merge tests |
 | T9 | Extraction bombs and extractor exploits (unblob calls many third-party tools) | B3 | unblob runs inside Rollover's sandbox (v0.3, below): no network, minimal read-only host view, one writable work directory, uid 65534 without capabilities; a watchdog stops the sandbox at the wall-clock, output-size and entry-count limits, `RLIMIT_FSIZE` caps every file; Rollover refuses to unpack when the sandbox cannot be created; extracted symlinks are never followed (unblob also rewrites absolute links and removes escaping ones); the chunk report is read with a size cap | `crates/rollover-sandbox/tests` (network, host files, read-only binds, environment, wall clock kills every process, file and byte floods, per-file size, process limit); `crates/rollover-unpack/tests/unblob.rs` (malicious symlinks, 2 GiB gzip bomb, 20,200-entry SquashFS, nested gzip); `corpus/evaluate-firmware.py` (four bombs against the configured limits) |
-| T10 | Firmware code escapes during `confirm` (qemu-user forwards syscalls to the host kernel) | B3 | bubblewrap: new user/mount/PID/IPC/UTS/net namespaces, loopback only, throwaway rootfs copy, read-only host binaries, no home directory, scrubbed environment, seccomp deny-list (`ptrace`, `mount`, `bpf`, `kexec_*`, `keyctl`, `add_key`, `perf_event_open`, `userfaultfd`, ...), rlimits, timeouts, process-group kill. Refuse to run if the sandbox cannot be created. | escape test suite (attempts to read host files, open sockets, fork-bomb) |
-| T11 | Probe processes never terminate | B3 | wall-clock timeout per probe; results "inconclusive" | tests |
+| T10 | Firmware code escapes during `confirm` (qemu-user forwards syscalls to the host kernel) | B3 | execution sandbox (v0.4, below): bubblewrap with new user/mount/PID/IPC/UTS/net/cgroup namespaces, loopback only, throwaway copy of the root, read-only host binaries, no home directory, cleared environment, seccomp deny-list (`ptrace`, `mount`, `unshare`, `setns`, `bpf`, `kexec_*`, `keyctl`, `add_key`, `perf_event_open`, `userfaultfd`, `io_uring_*`, `settimeofday`, `clock_settime`, `clone` with namespace flags, foreign-architecture calls, ...), uid 65534 inside and, when Rollover runs as root, outside, rlimits, wall-clock timeout, kill of the whole PID namespace. Rollover refuses to run when the sandbox, its filter or the clock shim is unavailable. | `crates/rollover-emu/tests/escape.rs` (a guest under qemu-user tries to read a host canary, `/etc/shadow`, `/etc/hostname`, `/root`, `/proc/1/root`, `..` chains; to create a file outside its root; to connect to a host loopback listener and the internet; `unshare`, `mount`, `chroot`, `ptrace`; a fork bomb: everything blocked, forks stop below 64, no process survives); `crates/rollover-sandbox/tests/sandbox.rs` (filter denies what works without it; process limit applies as root with `drop_root`); CLI test: `confirm` exits 3 without bubblewrap |
+| T11 | Probe processes never terminate | B3 | wall-clock limit per guest run (default 20 s) kills the sandbox; the probe is then `inconclusive`; probes avoid absolute waits, which the clock shim cannot shift (docs/SPIKE-QEMU-TIME.md) | escape suite (fork bomb run ends at the limit); `rollover-sandbox` wall-clock test |
 | T12 | Dependency compromise in Rollover itself | build | `Cargo.lock` committed; `cargo deny` (licenses, advisories, sources) and `cargo audit` in CI; minimal dependencies; release artefacts with checksums and build provenance | CI |
 | T13 | Secrets from firmware leak through reports or logs | B2 | Reports contain only paths, symbols, versions and matched constants, never file contents; logs never print contents; no network, no telemetry; the temporary extraction directory is created with mode 0700 and removed after the run (`--work-dir` keeps it where the analyst says) | review, tests |
 | T14 | The input supplies its own configuration (suppressions that hide findings) | B1 | `rollover.toml` is read only from `--config`, never from the scanned tree; suppressed findings stay in every report with their reason, and the report lists each suppression with its match count | CLI tests |
@@ -53,23 +53,26 @@ author knows Rollover's source code.
 | Limits per process | `RLIMIT_FSIZE` 1 GiB, `RLIMIT_CPU` 600 s, `RLIMIT_AS` 4 GiB, `RLIMIT_NOFILE` 1,024, `RLIMIT_NPROC` 256 (not applied by the kernel when Rollover runs as root) |
 | Limits per run | wall clock 600 s, output 4 GiB, 200,000 entries; polled every 100 ms, so a fast writer can overshoot by one interval's output |
 | Environment | cleared; `PATH`, `HOME=/tmp`, `TMPDIR=/tmp`, `LANG=C.UTF-8`, `TZ=UTC` |
-| Not yet | seccomp filter (with the execution sandbox in M4) |
+| System calls | no seccomp filter (the execution sandbox for `confirm` has one) |
 
 All limits are set in `[unpack]` of `rollover.toml`. The process running Rollover owns
 the extracted files; as root, the sandbox user maps to root outside, which is why the
 host view is kept minimal rather than relying on file permissions.
 
-## Sandbox specification (v2, for `confirm`)
+## Sandbox for `confirm` (v0.4, as built)
+
+The unpack sandbox above, with these differences (ARCHITECTURE 12.1):
 
 | Setting | Value |
 |---|---|
-| Namespaces | user, mount, pid, ipc, uts, net (loopback only), cgroup |
-| Root file system | private copy of the analysed root; host `qemu-<arch>`, shim and probe helpers bound read-only |
-| Writable | private `/tmp` with size limit |
-| Capabilities | none, except `CAP_NET_BIND_SERVICE` inside the namespace for the fake NTP server |
-| Limits | CPU 30 s, address space 2 GiB, 64 processes, 64 MiB file size, 256 open files (defaults, configurable) |
-| Time | wall-clock timeout per probe (default 20 s) |
-| Environment | cleared; only `PATH`, `TZ=UTC`, `LANG=C` and probe variables |
+| Namespaces | user, mount, pid, ipc, uts, net (loopback only), cgroup where the kernel allows it |
+| Identity | uid and gid 65534 inside; when Rollover runs as root, bubblewrap is started as uid/gid 65534 (`setpriv`), so the sandbox owns nothing of root's and `RLIMIT_NPROC` applies; no capabilities at all (the specification allowed `CAP_NET_BIND_SERVICE` for the fake NTP server; it listens on unprivileged port 12300 instead) |
+| System calls | seccomp deny-list (ARCHITECTURE 12.1), x86-64 and AArch64 hosts only; elsewhere `confirm` refuses to run |
+| Root file system | private copy of the analysed root (no links followed, special files skipped, set-ID bits dropped, at most 2 GiB and 200,000 entries) in the writable work directory `/work`; host `qemu-<arch>`, the shim and the helper read-only under `/rollover` |
+| Writable | `/work` (the copy and the logs; watched for size and entries: copy plus 256 MiB and 10,000 entries) and `/tmp` (64 MiB) |
+| Limits per process | CPU 30 s, address space 8 GiB, 64 processes, 64 MiB per file, 256 open files. The specification's 2 GiB address space is not possible: QEMU 8.2.2 reserves 4 GiB for a 32-bit guest and fails with 2 and 4 GiB (measured; starts with 6 GiB) |
+| Time | wall-clock limit per guest run, default 20 s (`--timeout`) |
+| Environment | cleared; `PATH`, `HOME=/tmp`, `TMPDIR=/tmp`, `TZ=UTC`, `LANG=C`, the shim's variables (removed from the guest's environment with QEMU's `-U`) |
 
 ## Legal and ethical use
 - Analyse only firmware you are allowed to examine. Licence terms and anti-circumvention

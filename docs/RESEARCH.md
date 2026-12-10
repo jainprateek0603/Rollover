@@ -101,6 +101,16 @@ era 1 start 2,085,978,496 (`0x7C558180`); GPS epoch 1980-01-06 = Unix 315,964,80
   (`package/uclibc/uclibc.mk`).
 - Source: [uclibc-ng repository](https://github.com/wbx-github/uclibc-ng)
   (`extra/Configs/Config.in`, `libc/sysdeps/linux/common/bits/typesizes.h`).
+- Measured in M4 (docs/SPIKE-QEMU-TIME.md): the Bootlin `stable-2024.05-1` armv7-eabihf
+  and mips32el uClibc-ng toolchains (1.0.50) have `__UCLIBC_USE_TIME64__ 1` together
+  with kernel headers 4.19.255 (`LINUX_VERSION_CODE 267263`), which lack
+  `__NR_clock_gettime64`. Their `clock_gettime` then calls the legacy system call with a
+  16-byte `struct timespec`, and `tv_sec` carries the nanoseconds in its upper half
+  (`qemu-arm -strace` shows `clock_gettime(CLOCK_REALTIME,...)`; the program reads
+  98056390087198107 for 1796916635 s + 22830532 ns). `stat` times and `settimeofday` are
+  affected the same way. The conversion is the C library's: a kernel fills the legacy
+  structure exactly as QEMU does. This contradicts the Buildroot rule quoted above for
+  this toolchain build; it was not checked on hardware.
 
 ### 2.4 Bionic (Android)
 - "On 32-bit Android, `time_t` is 32-bit, which will overflow in 2038." Android does not
@@ -154,6 +164,10 @@ The table is encoded in [`data/abi.toml`](../data/abi.toml).
 - Time namespaces virtualise only `CLOCK_MONOTONIC` and `CLOCK_BOOTTIME`, **not
   `CLOCK_REALTIME`** ([time_namespaces(7)](https://man7.org/linux/man-pages/man7/time_namespaces.7.html)).
   A container cannot be given a 2039 wall clock this way.
+- QEMU user mode reproduces the truncation: with the wall clock shifted past 2038, every
+  legacy 32-bit `time`, `gettimeofday` and `clock_gettime` of a guest returned the value
+  minus 2^32 (12 of 12 builds), `clock_gettime64` the right value (M4 spike,
+  docs/SPIKE-QEMU-TIME.md).
 
 ## 5. File systems (kernel `s_time_max`)
 
@@ -284,6 +298,9 @@ libraries, linking, kernel, file systems and runtimes. Session at FOSDEM 2026:
    `clock_gettime`, structure sizes) - needed for uClibc-ng rootfs verdicts.
 3. QEMU user mode: confirm that guest `clock_gettime`/`gettimeofday`/`time` are served
    through host libc calls (interposable) and list the calls that use raw host syscalls.
+   **Answered in M4** for QEMU 8.2.2 on arm, i386 and mips (docs/SPIKE-QEMU-TIME.md):
+   every wall-clock read and set reaches the host C library; absolute `clock_nanosleep`
+   and futex deadlines, message-queue deadlines and kernel timestamps do not.
 4. Era handling in systemd-timesyncd, ntpclient, OpenNTPD, lwIP SNTP, ntpdate/sntp.
 5. Behaviour of 32-bit TZif readers (old glibc, uClibc, musl < 1.2) with slim files.
 6. Exact `utmp` field widths per glibc ABI before and after 2.40.

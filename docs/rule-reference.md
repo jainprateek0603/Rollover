@@ -294,31 +294,44 @@ sources behind each rule are in [RULES.md](RULES.md) and [RESEARCH.md](RESEARCH.
 
 **epoch probe failed**
 
-- Trigger: date -u -d @2147483648 does not print 2038.
+- Trigger: date -u -d @2147483648 +%Y does not print 2038 (control @2147483647 does).
+- Failure mode: The root's date cannot represent or format times after 2038-01-19T03:14:07Z; programs built the same way fail likewise.
+- Remediation: Rebuild with -D_TIME_BITS=64 -D_FILE_OFFSET_BITS=64 (glibc >= 2.34), against musl >= 1.2.0, or with uClibc-ng >= 1.0.46 and UCLIBC_USE_TIME64=y; for Bionic, move to a 64-bit ABI. Rebuilding changes the ABI of libraries that expose time_t: rebuild their users together.
+- Limits: Tests one tool on one code path under qemu-user with a shifted clock; absolute waits and kernel timestamps are not shifted (docs/SPIKE-QEMU-TIME.md). A hostile program can fake a pass, so a pass never removes a static finding.
 
 ## RO-DYN-002
 
 **clock probe failed**
 
-- Trigger: Wrong time read after shifting the clock past 2038.
+- Trigger: date -u +%s with the wall clock shifted past 2038 does not print the virtual time (control at 2147480000 does).
+- Failure mode: After 2038-01-19 the program reads an error, -1 or a wrapped 1901 time from the clock.
+- Remediation: Rebuild with -D_TIME_BITS=64 -D_FILE_OFFSET_BITS=64 (glibc >= 2.34), against musl >= 1.2.0, or with uClibc-ng >= 1.0.46 and UCLIBC_USE_TIME64=y; for Bionic, move to a 64-bit ABI. Rebuilding changes the ABI of libraries that expose time_t: rebuild their users together.
+- Limits: Tests one tool on one code path under qemu-user with a shifted clock; absolute waits and kernel timestamps are not shifted (docs/SPIKE-QEMU-TIME.md). A hostile program can fake a pass, so a pass never removes a static finding.
 
 ## RO-DYN-003
 
 **filetime probe failed**
 
-- Trigger: Timestamp past 2038 not stored or read back.
+- Trigger: touch -d @2147483700 and stat -c %Y (or date -r) do not give 2147483700 (control 2147480000 does).
+- Failure mode: File times after 2038 are rejected, stored wrapped or displayed wrapped; the detail says whether date -r reads the stored time correctly.
+- Remediation: Rebuild with -D_TIME_BITS=64 -D_FILE_OFFSET_BITS=64 (glibc >= 2.34), against musl >= 1.2.0, or with uClibc-ng >= 1.0.46 and UCLIBC_USE_TIME64=y; for Bionic, move to a 64-bit ABI. Rebuilding changes the ABI of libraries that expose time_t: rebuild their users together.
+- Limits: Tests one tool on one code path under qemu-user with a shifted clock; absolute waits and kernel timestamps are not shifted (docs/SPIKE-QEMU-TIME.md). A hostile program can fake a pass, so a pass never removes a static finding.
 
 ## RO-DYN-004
 
 **ntp probe failed**
 
-- Trigger: NTP client sets a time outside era 1.
+- Trigger: ntpd -n -q against a fake server in NTP era 1 sets a time outside era 1 (control in era 0 sets the right time).
+- Failure mode: After 2036-02-07 the NTP client sets the clock to 1900 or another wrong era.
+- Remediation: Use an NTP client that resolves the era from a time reference (RFC 5905 section 6, RFC 4330 section 3): BusyBox ntpd 1.37.0 or later, a current chrony or ntpsec.
+- Limits: Tests one tool on one code path under qemu-user with a shifted clock; absolute waits and kernel timestamps are not shifted (docs/SPIKE-QEMU-TIME.md). A hostile program can fake a pass, so a pass never removes a static finding.
 
 ## RO-DYN-005
 
 **bin probe differs**
 
-- Trigger: Output or exit status differs between 2037 and 2039.
+- Trigger: Exit status or output of PATH --version differs between 2037-06-01 and 2039-06-01.
+- Limits: Low specificity: the output may legitimately contain the date. One code path.
 
 ## RO-BASE-001
 

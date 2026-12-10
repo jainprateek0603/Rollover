@@ -13,12 +13,15 @@ needing source code:
 | GPS week number (10-bit) rolls over | 2038-11-21 00:00:00 GPS time |
 | Unsigned 32-bit seconds overflow | 2106-02-07 06:28:15 |
 
-> **Status: v0.3 (milestone M3, firmware images).** Scans a firmware image (unpacked
+> **Status: v0.4 (milestone M4, dynamic confirmation).** Scans a firmware image (unpacked
 > with unblob in a bubblewrap sandbox), a root file system directory or a single ELF
 > file: C library and ABI detection, per-object time ABI, the dynamic linking graph with
 > mixed-ABI findings, kernel, file systems, time-zone data and known-bad component
 > versions; JSON, HTML, text and SARIF output, suppressions, and a diff of two reports.
-> Next: sandboxed dynamic confirmation (v0.4), see [docs/PLAN.md](docs/PLAN.md).
+> `rollover confirm` runs the image's own tools under QEMU user mode in a sandbox with a
+> shifted wall clock (epoch, clock, file-time, NTP-era and binary probes) and feeds the
+> results back into a scan. Next: heuristics for static binaries (v0.5), see
+> [docs/PLAN.md](docs/PLAN.md).
 > Progress: [docs/STATUS.md](docs/STATUS.md).
 
 ## Why
@@ -105,9 +108,11 @@ Build with Rust 1.85 or later: `cargo build --release` gives `target/release/rol
 ```
 rollover scan <PATH> [--format text|json|html|sarif]... [-o DIR] [--fail-on high|medium|low|never]
                      [--rootfs DIR] [--work-dir DIR] [--jobs N] [--max-file-size SIZE]
-                     [--kb DIR] [--config FILE] [--reproducible]
+                     [--kb DIR] [--config FILE] [--reproducible] [--evidence CONFIRM.json]...
 rollover unpack <IMAGE> -o <DIR> [--format text|json] [--config FILE]
 rollover diff <OLD.json> <NEW.json> [--format text|json]
+rollover confirm <ROOTFS> --probe <epoch|clock|filetime|ntp|bin:PATH>... [--at TIME]
+                 [--qemu-dir DIR] [--timeout SECONDS] [--format text|json] [-o FILE] [--config FILE]
 rollover explain <RULE-ID>
 rollover rules [--format text|markdown|json]
 rollover schema
@@ -138,6 +143,27 @@ extraction goes to a private temporary directory that is removed afterwards, or 
 library, kernel and components, objects by time ABI, findings added and removed, and
 the objects whose time ABI changed.
 
+`rollover confirm ROOTFS --probe ...` executes programs of the root file system, so it
+only runs inside the execution sandbox: bubblewrap as above plus a seccomp deny-list
+(tracing, mounting, namespaces, module and kexec loading, BPF, `io_uring`, setting the
+host clock, ...), uid 65534 also outside the sandbox when Rollover runs as root, a
+throwaway copy of the root, no network except loopback, per-process limits and a
+wall-clock limit per run (20 s). It refuses to run when that sandbox cannot be created.
+Each probe runs the root's own tools (`date`, `touch`, `stat`, `ntpd`, found in `/bin`,
+`/sbin`, `/usr/bin`, `/usr/sbin`, BusyBox applets included) under the host's
+dynamically linked `qemu-<arch>` (package `qemu-user`; `qemu-user-static` cannot load
+the clock shim), with a preloaded shim that gives the guest a virtual wall clock:
+`epoch` formats 2^31 seconds, `clock` reads the clock at `--at` (default
+2038-01-19T03:14:30Z), `filetime` stores and reads back a file time after 2038, `ntp`
+lets `ntpd -n -q -p 127.0.0.1:PORT` synchronise against a fake server in NTP era 1
+(2036), `bin:PATH` compares `PATH --version` at 2037 and 2039. Every probe first makes
+a control run before the rollover; a probe whose control run fails is `inconclusive`.
+Exit status 1 when a probe fails, 3 when the sandbox or the clock shim is unavailable.
+`rollover scan --evidence FILE` merges a `--format json` result into a scan: failed
+probes become RO-DYN findings, passed probes add evidence to the matching findings
+without removing them. Building Rollover needs a C compiler for the shim. Details and
+measured coverage: [docs/SPIKE-QEMU-TIME.md](docs/SPIKE-QEMU-TIME.md).
+
 `--config FILE` reads limits, report options, `[unpack]` limits and tools, and
 suppressions from a TOML file (see
 [rollover.toml.example](rollover.toml.example)); command-line options win over it.
@@ -158,7 +184,8 @@ Markdown output.
 - Static binaries without a recognised runtime (reported as not analysable until the
   heuristics milestone; Go binaries are recognised from their build information).
 - Whether a uClibc-ng 1.0.46 or later library was built with `UCLIBC_USE_TIME64`
-  (reported as unknown until v0.4/v0.5).
+  (reported as unknown by `scan`; the `epoch` probe of `confirm` answers it for the
+  root's `date`).
 - RTOS and bare-metal firmware, and GPS receiver firmware on separate chips.
 - Encrypted or vendor-specific images unblob cannot unpack (reported as unknown chunks
   and extraction problems), and file-system images stored as files inside a root.
@@ -171,7 +198,7 @@ Markdown output.
 | v0.1 | root file system / ELF scan, C library and ABI detection, per-object time ABI, JSON and text output |
 | v0.2 | linking graph and mixed-ABI findings, HTML report, suppressions |
 | v0.3 | firmware images (sandboxed unblob), kernel, file systems, time-zone data, known-bad components |
-| v0.4 | sandboxed confirmation under QEMU with a shifted clock, NTP era probe |
+| v0.4 | sandboxed confirmation under QEMU with a shifted clock, NTP era probe (done) |
 | v0.5 | static-binary heuristics, NTP and GPS analysis |
 | v1.0 | hardening and release |
 
@@ -185,6 +212,7 @@ Markdown output.
 | [docs/RULES.md](docs/RULES.md) | rule catalogue |
 | [docs/rule-reference.md](docs/rule-reference.md) | rule reference generated from the rule metadata |
 | [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) | hostile-input and sandbox design |
+| [docs/SPIKE-QEMU-TIME.md](docs/SPIKE-QEMU-TIME.md) | which guest time paths of qemu-user the clock shim covers (measured) |
 | [docs/PLAN.md](docs/PLAN.md) | milestones, acceptance criteria, validation corpus, risks |
 | [data/](data/) | knowledge base: ABI table, generated glibc/musl symbol maps, version timeline |
 | [corpus/README.md](corpus/README.md) | Tier 1 test corpus: toolchains, probes, expected labels, evaluation |

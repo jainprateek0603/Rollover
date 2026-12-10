@@ -117,16 +117,24 @@ Version ranges are `[[component]]` entries of `data/timeline.toml`.
 
 ## Dynamic confirmation (RO-DYN)
 
+Reported by `rollover confirm` and merged into a scan with `rollover scan --evidence`
+(v0.4; ARCHITECTURE 12.1). Each probe runs the root's own tool under qemu-user in the
+execution sandbox, after a control run before the rollover.
+
 | ID | Trigger | Risk | Conf. | Date | Ver |
 |---|---|---|---|---|---|
-| RO-DYN-001 | epoch probe: `date -u -d @2147483648` not 2038 | High | High | 2038 | v2 |
-| RO-DYN-002 | clock probe: wrong time read after the shift | High | High | 2038 | v2 |
-| RO-DYN-003 | filetime probe: timestamp past 2038 not stored or read back | Medium | High | 2038 | v2 |
-| RO-DYN-004 | ntp probe: client sets a time outside era 1 | High | High | 2036 | v2 |
-| RO-DYN-005 | bin probe: output or exit status differs between 2037 and 2039 | Low | Low | 2038 | v2 |
+| RO-DYN-001 | epoch probe: `date -u -d @2147483648 +%Y` not 2038 (control `@2147483647` gives 2038) | High | High | 2038 | v0.4 |
+| RO-DYN-002 | clock probe: `date -u +%s` with the wall clock shifted past 2038 does not print the virtual time (control at 2147480000 does) | High | High | 2038 | v0.4 |
+| RO-DYN-003 | filetime probe: `touch -d @2147483700` then `stat -c %Y` (or `date -r`) does not give 2147483700 (control 2147480000 does) | Medium | High | 2038 | v0.4 |
+| RO-DYN-004 | ntp probe: `ntpd -n -q -p 127.0.0.1:PORT` against a server in NTP era 1 sets a time outside era 1 (control in era 0 sets the right time) | High | High | 2036 | v0.4 |
+| RO-DYN-005 | bin probe: exit status or output of `PATH --version` differs between 2037-06-01 and 2039-06-01 | Low | Low | 2038 | v0.4 |
 
 A passing probe adds evidence against the matching static finding but does not delete it
-(the probe covers one code path).
+(the probe covers one code path). A probe whose control run fails, whose tool is missing
+or which hits the wall-clock limit is `inconclusive` and adds nothing but its listing.
+The probes test the tools as built: BusyBox 1.36.1 on Ubuntu 24.04 armhf (64-bit
+`time_t`) stores a 2038 file time correctly but its `stat -c %Y` prints it wrapped
+(RO-DYN-003 fails, the detail names the `date -r` cross-check).
 
 ## Baselines and limitations (RO-BASE, RO-META)
 

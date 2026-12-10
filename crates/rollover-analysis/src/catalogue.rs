@@ -3,6 +3,7 @@
 use rollover_model::{Confidence as C, Risk as R, Rollover as D, RuleInfo};
 
 const REBUILD: &str = "Rebuild with -D_TIME_BITS=64 -D_FILE_OFFSET_BITS=64 (glibc >= 2.34), against musl >= 1.2.0, or with uClibc-ng >= 1.0.46 and UCLIBC_USE_TIME64=y; for Bionic, move to a 64-bit ABI. Rebuilding changes the ABI of libraries that expose time_t: rebuild their users together.";
+const DYN_LIMITS: &str = "Tests one tool on one code path under qemu-user with a shifted clock; absolute waits and kernel timestamps are not shifted (docs/SPIKE-QEMU-TIME.md). A hostile program can fake a pass, so a pass never removes a static finding.";
 const DEAD_CODE: &str = "False positives: imports that are never called (dead code). False negatives: time kept in custom 32-bit fields; calls through dlopen()ed libraries.";
 
 const fn rule(
@@ -507,50 +508,83 @@ pub const RULES: &[RuleInfo] = &[
         Some("gpsd >= 3.23.1."),
         Some("The version is the 3.x string closest to gpsd's -V format (Medium confidence)."),
     ),
-    rule(
-        "RO-DYN-001",
-        "epoch probe failed",
-        R::High,
-        Some(C::High),
-        Some(D::Unix2038),
-        "date -u -d @2147483648 does not print 2038.",
-        "v0.4",
+    with(
+        rule(
+            "RO-DYN-001",
+            "epoch probe failed",
+            R::High,
+            Some(C::High),
+            Some(D::Unix2038),
+            "date -u -d @2147483648 +%Y does not print 2038 (control @2147483647 does).",
+            "v0.4",
+        ),
+        Some(
+            "The root's date cannot represent or format times after 2038-01-19T03:14:07Z; programs built the same way fail likewise.",
+        ),
+        Some(REBUILD),
+        Some(DYN_LIMITS),
     ),
-    rule(
-        "RO-DYN-002",
-        "clock probe failed",
-        R::High,
-        Some(C::High),
-        Some(D::Unix2038),
-        "Wrong time read after shifting the clock past 2038.",
-        "v0.4",
+    with(
+        rule(
+            "RO-DYN-002",
+            "clock probe failed",
+            R::High,
+            Some(C::High),
+            Some(D::Unix2038),
+            "date -u +%s with the wall clock shifted past 2038 does not print the virtual time (control at 2147480000 does).",
+            "v0.4",
+        ),
+        Some(
+            "After 2038-01-19 the program reads an error, -1 or a wrapped 1901 time from the clock.",
+        ),
+        Some(REBUILD),
+        Some(DYN_LIMITS),
     ),
-    rule(
-        "RO-DYN-003",
-        "filetime probe failed",
-        R::Medium,
-        Some(C::High),
-        Some(D::Unix2038),
-        "Timestamp past 2038 not stored or read back.",
-        "v0.4",
+    with(
+        rule(
+            "RO-DYN-003",
+            "filetime probe failed",
+            R::Medium,
+            Some(C::High),
+            Some(D::Unix2038),
+            "touch -d @2147483700 and stat -c %Y (or date -r) do not give 2147483700 (control 2147480000 does).",
+            "v0.4",
+        ),
+        Some(
+            "File times after 2038 are rejected, stored wrapped or displayed wrapped; the detail says whether date -r reads the stored time correctly.",
+        ),
+        Some(REBUILD),
+        Some(DYN_LIMITS),
     ),
-    rule(
-        "RO-DYN-004",
-        "ntp probe failed",
-        R::High,
-        Some(C::High),
-        Some(D::Ntp2036),
-        "NTP client sets a time outside era 1.",
-        "v0.4",
+    with(
+        rule(
+            "RO-DYN-004",
+            "ntp probe failed",
+            R::High,
+            Some(C::High),
+            Some(D::Ntp2036),
+            "ntpd -n -q against a fake server in NTP era 1 sets a time outside era 1 (control in era 0 sets the right time).",
+            "v0.4",
+        ),
+        Some("After 2036-02-07 the NTP client sets the clock to 1900 or another wrong era."),
+        Some(
+            "Use an NTP client that resolves the era from a time reference (RFC 5905 section 6, RFC 4330 section 3): BusyBox ntpd 1.37.0 or later, a current chrony or ntpsec.",
+        ),
+        Some(DYN_LIMITS),
     ),
-    rule(
-        "RO-DYN-005",
-        "bin probe differs",
-        R::Low,
-        Some(C::Low),
-        Some(D::Unix2038),
-        "Output or exit status differs between 2037 and 2039.",
-        "v0.4",
+    with(
+        rule(
+            "RO-DYN-005",
+            "bin probe differs",
+            R::Low,
+            Some(C::Low),
+            Some(D::Unix2038),
+            "Exit status or output of PATH --version differs between 2037-06-01 and 2039-06-01.",
+            "v0.4",
+        ),
+        None,
+        None,
+        Some("Low specificity: the output may legitimately contain the date. One code path."),
     ),
     with(
         rule(

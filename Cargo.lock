@@ -366,7 +366,7 @@ dependencies = [
 
 [[package]]
 name = "rollover-analysis"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rayon",
  "rollover-elf",
@@ -381,7 +381,7 @@ dependencies = [
 
 [[package]]
 name = "rollover-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "rayon",
@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "rollover-elf"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "goblin",
  "rollover-model",
@@ -407,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "rollover-emu"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rollover-model",
  "rollover-sandbox",
@@ -415,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "rollover-fs"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rollover-model",
  "rustix",
@@ -425,7 +425,7 @@ dependencies = [
 
 [[package]]
 name = "rollover-image"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flate2",
  "rollover-model",
@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "rollover-kb"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rollover-model",
  "serde",
@@ -443,7 +443,7 @@ dependencies = [
 
 [[package]]
 name = "rollover-model"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "schemars",
  "serde",
@@ -452,7 +452,7 @@ dependencies = [
 
 [[package]]
 name = "rollover-report"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "askama",
  "rollover-model",
@@ -462,14 +462,14 @@ dependencies = [
 
 [[package]]
 name = "rollover-sandbox"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rustix",
 ]
 
 [[package]]
 name = "rollover-unpack"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flate2",
  "rollover-image",
