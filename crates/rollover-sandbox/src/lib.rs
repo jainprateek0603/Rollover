@@ -418,6 +418,44 @@ impl Sandbox {
         c
     }
 
+    /// Starts a long-lived job with piped standard input and output and standard error
+    /// discarded, for a worker that exchanges requests with Rollover (`--isolate`).
+    /// [`Job::log`] and [`Job::stderr`] are ignored. There is no watchdog: the caller
+    /// enforces time limits and kills the child (bubblewrap's `--die-with-parent` and the
+    /// PID namespace take the worker with it). [`Limits::wall_time`] and the output limits
+    /// are not applied.
+    pub fn spawn_piped(&self, job: &Job, limits: &Limits) -> Result<Child, SandboxError> {
+        if job.drop_root && running_as_root() && self.setpriv.is_none() {
+            return Err(SandboxError::Missing(
+                "setpriv not found; install util-linux".into(),
+            ));
+        }
+        let filter = self.seccomp_file(job)?;
+        let fd = filter.as_ref().map(|f| f.as_raw_fd());
+        let mut cmd = self.command_with(job, limits, fd);
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let spawned = cmd.spawn();
+        drop(filter);
+        Ok(spawned?)
+    }
+
+    /// The filter travels to bubblewrap as an inherited, read-only descriptor of an
+    /// unlinked file.
+    fn seccomp_file(&self, job: &Job) -> Result<Option<File>, SandboxError> {
+        if !job.seccomp {
+            return Ok(None);
+        }
+        let bytes = seccomp::filter().ok_or_else(|| {
+            SandboxError::Unavailable(format!(
+                "no system-call filter for this host architecture ({})",
+                std::env::consts::ARCH
+            ))
+        })?;
+        Ok(Some(inheritable_file(&bytes)?))
+    }
+
     /// Runs a job under the watchdog. Errors are setup failures; a command that fails or
     /// hits a limit is reported in the [`RunReport`].
     pub fn run(&self, job: &Job, limits: &Limits) -> Result<RunReport, SandboxError> {
@@ -432,19 +470,7 @@ impl Sandbox {
                 "setpriv not found; install util-linux".into(),
             ));
         }
-        // The filter travels to bubblewrap as an inherited, read-only descriptor of an
-        // unlinked file.
-        let filter = if job.seccomp {
-            let bytes = seccomp::filter().ok_or_else(|| {
-                SandboxError::Unavailable(format!(
-                    "no system-call filter for this host architecture ({})",
-                    std::env::consts::ARCH
-                ))
-            })?;
-            Some(inheritable_file(&bytes)?)
-        } else {
-            None
-        };
+        let filter = self.seccomp_file(job)?;
         let fd = filter.as_ref().map(|f| f.as_raw_fd());
         // prlimit must be reachable inside: it lives under the bound system directories.
         let log = File::create(&job.log)?;

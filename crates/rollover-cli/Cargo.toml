@@ -25,6 +25,7 @@ rollover-heur.workspace = true
 clap.workspace = true
 rayon.workspace = true
 serde_json.workspace = true
+rustix = { workspace = true, features = ["process", "thread"] }
 
 [[bin]]
 name = "rollover"

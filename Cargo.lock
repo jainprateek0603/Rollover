@@ -446,6 +446,7 @@ dependencies = [
  "rollover-report",
  "rollover-sandbox",
  "rollover-unpack",
+ "rustix",
  "serde_json",
 ]
 

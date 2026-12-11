@@ -244,6 +244,48 @@ fn json_report_matches_the_committed_schema() {
 }
 
 #[test]
+fn isolated_heuristics_give_the_same_report() {
+    let t = sample("isolate");
+    // A static binary (whole heuristic stage) and a truncated ELF file.
+    let stat = SynthElf {
+        interp: None,
+        needed: vec![],
+        trailer: b"GLIBC_TUNABLES\0".to_vec(),
+        ..SynthElf::default()
+    }
+    .build();
+    t.put(b"sbin/static", &stat)
+        .put(b"sbin/truncated", &stat[..stat.len().min(80)]);
+    let (a, _) = scan_json(&t.0, &["--reproducible"]);
+    let out = rollover(&[
+        "scan",
+        t.0.to_str().unwrap(),
+        "--format",
+        "json",
+        "--reproducible",
+        "--isolate",
+    ]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.code().is_some_and(|c| c <= 1), "{err}");
+    assert_eq!(
+        String::from_utf8_lossy(&a),
+        String::from_utf8_lossy(&out.stdout),
+        "--isolate changes the report"
+    );
+    if std::env::var_os("ROLLOVER_REQUIRE_SANDBOX").is_some() {
+        assert!(!err.contains("without the sandbox"), "{err}");
+    }
+    // --isolate and --no-heuristics exclude each other.
+    let bad = rollover(&[
+        "scan",
+        t.0.to_str().unwrap(),
+        "--isolate",
+        "--no-heuristics",
+    ]);
+    assert_eq!(bad.status.code(), Some(2));
+}
+
+#[test]
 fn reproducible_json_is_byte_identical() {
     let t = sample("repro");
     let (a, _) = scan_json(&t.0, &["--reproducible"]);

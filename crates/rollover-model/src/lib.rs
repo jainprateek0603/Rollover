@@ -368,6 +368,7 @@ pub struct TruncationHit {
 /// Facts from the heuristic stage. Every field is a heuristic: see the limits in
 /// docs/RULES.md (RO-HEU) before relying on it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
 pub struct HeurFacts {
     /// C library recognised from strings of a static binary.
     #[serde(skip_serializing_if = "Option::is_none")]

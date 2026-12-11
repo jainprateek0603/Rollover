@@ -1007,18 +1007,21 @@
         },
         "symbol_table": {
           "description": "The object has a symbol table, so `legacy_calls`/`time64_calls` were looked for.",
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "syscall_sites": {
           "description": "System-call instructions found.",
           "type": "integer",
           "format": "uint64",
+          "default": 0,
           "minimum": 0
         },
         "syscall_unresolved": {
           "description": "Of those, sites whose number could not be resolved.",
           "type": "integer",
           "format": "uint64",
+          "default": 0,
           "minimum": 0
         },
         "syscalls": {

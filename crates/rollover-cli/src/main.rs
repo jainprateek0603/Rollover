@@ -6,6 +6,7 @@
 
 mod confirm;
 mod heur;
+mod isolate;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -105,6 +106,14 @@ struct ScanArgs {
     /// truncation, NTP and GPS constants).
     #[arg(long)]
     no_heuristics: bool,
+    /// Run the heuristic stage (Capstone, C code) in separate worker processes, in the
+    /// bubblewrap sandbox when it works. Recommended for untrusted firmware.
+    #[arg(long, conflicts_with = "no_heuristics")]
+    isolate: bool,
+    /// With --isolate: seconds one file may take in a worker before it is killed and the
+    /// file gets no heuristic facts.
+    #[arg(long, default_value_t = 300, requires = "isolate")]
+    isolate_timeout: u64,
 }
 
 #[derive(Debug, Subcommand)]
@@ -172,6 +181,12 @@ enum Command {
     /// Print the heuristic facts of ELF files as JSON (maintainer tool).
     #[command(name = "__heur", hide = true)]
     HeurDump { files: Vec<PathBuf> },
+    /// Worker process of `scan --isolate` (requests on standard input).
+    #[command(name = "__heur-worker", hide = true)]
+    HeurWorker {
+        #[arg(long)]
+        kb: Option<PathBuf>,
+    },
     /// Fake NTP server used inside the confirm sandbox.
     #[command(name = "__ntp-serve", hide = true)]
     NtpServe {
@@ -561,8 +576,50 @@ fn run_scan(a: ScanArgs) -> ExitCode {
                 return ExitCode::from(2);
             }
         },
-        heuristics: (!a.no_heuristics).then(|| heur::handle(&kb)),
+        heuristics: None,
     };
+    // Kept alive while workers run: the empty directory bound as their /out.
+    let mut _iso_dir: Option<TempDir> = None;
+    let mut opts = opts;
+    if a.isolate {
+        let dir = match TempDir::new() {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("rollover: cannot create a work directory: {e}");
+                return ExitCode::from(3);
+            }
+        };
+        use std::os::unix::fs::PermissionsExt;
+        // The sandboxed worker runs as uid 65534 and must be able to enter it.
+        let _ = std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(0o755));
+        let u = &cfg.unpack;
+        let bwrap = u.bwrap.clone().unwrap_or_else(|| "bwrap".into());
+        let prlimit = u.prlimit.clone().unwrap_or_else(|| "prlimit".into());
+        let sandbox = Sandbox::new(bwrap.as_ref(), prlimit.as_ref()).map_err(|e| e.to_string());
+        match isolate::start(
+            a.kb.as_deref(),
+            sandbox,
+            std::time::Duration::from_secs(a.isolate_timeout.max(1)),
+            &dir.0,
+        ) {
+            Ok(setup) => {
+                if !setup.sandboxed {
+                    eprintln!(
+                        "rollover: warning: --isolate without the sandbox ({}); heuristic workers run as plain processes",
+                        setup.detail
+                    );
+                }
+                opts.heuristics = Some(setup.handle);
+            }
+            Err(e) => {
+                eprintln!("rollover: --isolate: {e}");
+                return ExitCode::from(3);
+            }
+        }
+        _iso_dir = Some(dir);
+    } else if !a.no_heuristics {
+        opts.heuristics = Some(heur::handle(&kb));
+    }
     let path = &a.path;
     let meta = match std::fs::metadata(path) {
         Ok(m) => m,
@@ -820,6 +877,16 @@ fn main() -> ExitCode {
             command,
         } => confirm::ntp_serve(port, at, limit, &command),
         Command::HeurDump { files } => heur_dump(&files),
+        Command::HeurWorker { kb } => {
+            let kb = match load_kb(kb.as_deref()) {
+                Ok(k) => k,
+                Err(c) => return c,
+            };
+            match isolate::serve(&heur::engine(&kb)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::from(3),
+            }
+        }
         Command::Explain { rule } => match rule_info(&rule) {
             Some(info) => {
                 print!("{}", rollover_report::explain(info));
