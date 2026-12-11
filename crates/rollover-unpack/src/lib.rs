@@ -218,6 +218,19 @@ fn host_path(image: &Path, extract: &Path, rel: &PathText) -> Option<PathBuf> {
     Some(cur)
 }
 
+/// Reads a log written by the sandbox (at most 1 MiB): only a regular file, never through
+/// a symbolic link an escaped extractor could have put in its place.
+fn read_log(path: &Path) -> String {
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+        return String::new();
+    }
+    let mut buf = Vec::new();
+    if let Ok(f) = std::fs::File::open(path) {
+        let _ = f.take(1 << 20).read_to_end(&mut buf);
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
 /// Reads `len` bytes at `offset` of a regular file (no symlink is followed).
 fn read_at(path: &Path, offset: u64, len: usize) -> Option<Vec<u8>> {
     let meta = std::fs::symlink_metadata(path).ok()?;
@@ -299,7 +312,9 @@ pub fn unpack(
         env: Vec::new(),
         log: work.join(log),
         stderr: None,
-        seccomp: false,
+        // The deny-list of the execution sandbox (x86-64 and AArch64 hosts): extractors
+        // need none of the calls it blocks.
+        seccomp: rollover_sandbox::seccomp::filter().is_some(),
         drop_root: false,
         chdir: None,
     };
@@ -310,7 +325,7 @@ pub fn unpack(
         ..cfg.limits.clone()
     };
     let v = sandbox.run(&job(vec!["--version".into()], "unblob-version.log"), &quick)?;
-    let vlog = std::fs::read_to_string(work.join("unblob-version.log")).unwrap_or_default();
+    let vlog = read_log(&work.join("unblob-version.log"));
     if !v.success() {
         return Err(UnpackError::Tool(format!(
             "does not start in the sandbox: {}",
@@ -343,7 +358,7 @@ pub fn unpack(
         (Some(l), _) => ("limit", l.to_string()),
         (None, Some(s)) if s.success() => ("complete", "unblob exited with status 0".to_string()),
         (None, s) => {
-            let out = std::fs::read_to_string(work.join("unblob-output.log")).unwrap_or_default();
+            let out = read_log(&work.join("unblob-output.log"));
             (
                 "failed",
                 format!(
