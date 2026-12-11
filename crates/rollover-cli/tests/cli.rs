@@ -734,3 +734,30 @@ fn evidence_from_confirm_becomes_a_dynamic_finding() {
     let schema = committed_schema();
     validate(&schema, &schema, &v, "$").unwrap();
 }
+
+#[test]
+fn the_manual_page_names_every_option() {
+    let page = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/rollover.1"
+    ))
+    .unwrap()
+    .replace("\\-", "-");
+    let version = format!("\"rollover {}\"", env!("CARGO_PKG_VERSION"));
+    assert!(
+        page.contains(&version),
+        "the .TH line of docs/rollover.1 names {version}"
+    );
+    for cmd in [
+        "scan", "unpack", "diff", "confirm", "rules", "explain", "schema", "kb",
+    ] {
+        let help = String::from_utf8(rollover(&[cmd, "--help"]).stdout).unwrap();
+        assert!(page.contains(&format!("rollover {cmd}")), "{cmd}");
+        for word in help.split(|c: char| c.is_whitespace() || c == ',' || c == '[' || c == ']') {
+            let opt = word.split('=').next().unwrap();
+            if opt.starts_with("--") && opt.len() > 2 && opt != "--help" {
+                assert!(page.contains(opt), "docs/rollover.1 lacks {cmd} {opt}");
+            }
+        }
+    }
+}

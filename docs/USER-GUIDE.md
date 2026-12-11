@@ -18,10 +18,10 @@ Contents: 1 Install, 2 Quick start, 3 Inputs, 4 Reading a report, 5 Firmware ima
 static analysis):
 
 ```
-tar xzf rollover-1.0.0-x86_64-unknown-linux-musl.tar.gz
+tar xzf rollover-<version>-x86_64-unknown-linux-musl.tar.gz
 sha256sum -c SHA256SUMS --ignore-missing     # checksums published with the release
-sudo install -m 755 rollover-1.0.0-x86_64-unknown-linux-musl/rollover /usr/local/bin/
-sudo install -m 644 rollover-1.0.0-x86_64-unknown-linux-musl/rollover.1 /usr/local/share/man/man1/
+sudo install -m 755 rollover-<version>-x86_64-unknown-linux-musl/rollover /usr/local/bin/
+sudo install -m 644 rollover-<version>-x86_64-unknown-linux-musl/rollover.1 /usr/local/share/man/man1/
 ```
 
 `provenance.json` next to the archives records the commit, the compilers and the exact
@@ -40,7 +40,7 @@ cargo build --release --locked      # target/release/rollover
 |---|---|
 | firmware images (`scan IMAGE`, `unpack`) | `bubblewrap`, `util-linux` (`prlimit`), [unblob](https://unblob.org) 26.11.26 or later with its extractors (`unblob --show-external-dependencies`) |
 | `confirm` | `bubblewrap`, `util-linux`, `qemu-user` (dynamically linked; not `qemu-user-static`), x86-64 or AArch64 host with glibc 2.34 or later |
-| `scan --isolate` in the sandbox | `bubblewrap`, `util-linux` (without them the workers run as plain processes) |
+| sandboxed heuristic workers of `scan` (default; required by `--isolate`) | `bubblewrap`, `util-linux` (without them the workers run as plain processes) |
 
 bubblewrap needs unprivileged user namespaces. Ubuntu 24.04 restricts them through
 AppArmor; allow them with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`
@@ -51,7 +51,7 @@ AppArmor; allow them with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_
 ```
 rollover scan rootfs/                         # text report on standard output
 rollover scan rootfs/ --format json --format html -o out/
-rollover scan firmware.bin --isolate          # unpack in the sandbox, then scan
+rollover scan firmware.bin --isolate          # unpack and analyse with every sandbox required
 rollover explain RO-ABI-001                   # what a rule means and how to fix it
 ```
 
@@ -148,14 +148,21 @@ was right 50 times out of 50, and about half of the static binaries stay `unknow
 design, the stage decides only where the evidence is clear. `rollover confirm` (section
 7) answers many of the rest.
 
-The stage uses the Capstone disassembler, which is C code. For firmware from untrusted
-sources use **`--isolate`**: the stage then runs in worker processes, each in the
-bubblewrap sandbox (no network, read-only minimal host view, uid 65534, system-call
-deny-list, resource limits) when bubblewrap works, else as plain child processes with
-their own limits (Rollover warns). A worker that crashes or takes longer than
-`--isolate-timeout` (300 s) for one file is replaced; that file gets a note and no
-heuristic facts. The report is otherwise identical to a run without `--isolate`; the run
-takes longer (section 10). `--no-heuristics` turns the stage off.
+The stage uses the Capstone disassembler, which is C code, and the bundled Capstone
+5.0.6 has a known memory-safety advisory (CVE-2025-68114; SECURITY-REVIEW.md SR-04).
+So by default the stage runs in **worker processes**, each in the bubblewrap sandbox (no
+network, read-only minimal host view, uid 65534, system-call deny-list, resource limits)
+when bubblewrap works, else as plain child processes with their own limits (Rollover
+then prints a warning). A worker that crashes or takes longer than `--isolate-timeout`
+(300 s) for one file is replaced; that file gets a note and no heuristic facts. The
+report is identical to a run with the stage in-process.
+
+| Option | Heuristic stage |
+|---|---|
+| (none) | sandboxed workers, or plain workers with a warning |
+| `--isolate` | sandboxed workers; exit status 3 if the sandbox cannot be created (use it for untrusted firmware and in CI) |
+| `--no-isolate` | inside the Rollover process (trusted input only) |
+| `--no-heuristics` | off |
 
 ## 7. Dynamic confirmation
 
@@ -226,9 +233,9 @@ its match count.
 ## 10. Performance
 
 Measured on 4 cores (docs/STATUS.md has the current numbers): a synthetic tree of
-10,000 files with 2,000 ELF objects takes about 3 s with heuristics; with `--isolate`
-the heuristic stage adds the cost of copying each file to a worker and of starting the
-sandboxed workers. Memory grows with the number of ELF objects and with
+10,000 files with 2,000 ELF objects takes about 3 s with heuristics; starting the
+sandboxed workers adds about 0.13 s, copying each file to a worker little more
+(STATUS.md has the measurements). Memory grows with the number of ELF objects and with
 `--jobs` x the largest file read. Lower `--jobs` on small machines; raise
 `--max-file-size` only when large binaries are expected.
 
@@ -257,7 +264,7 @@ sandboxed workers. Memory grows with the number of ELF objects and with
 |---|---|
 | `bubblewrap test run failed` | user namespaces disabled: see section 1 (`sysctl`) |
 | `unblob not found` | install unblob or set `[unpack] unblob = "/path/to/unblob"` |
-| `--isolate without the sandbox (...)` | bubblewrap unusable; workers ran as plain processes. Fix bubblewrap for full isolation |
+| `heuristic workers run without the sandbox (...)` | bubblewrap unusable; workers ran as plain processes. Fix bubblewrap (section 1); `--isolate` makes this an error |
 | `isolated heuristic worker failed (timed out ...)` in a report | one file took longer than `--isolate-timeout`; raise it if the file is large |
 | `confirm` exits 3 with "clock shim" | Rollover was built without a C compiler, or the host is not x86-64/AArch64 |
 | `confirm` probe `inconclusive` | the control run failed: the tool is missing, or QEMU cannot run it |

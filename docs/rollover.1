@@ -1,6 +1,6 @@
 .\" Manual page for rollover. Source: docs/rollover.1 in the Rollover repository.
 .\" View with: man ./docs/rollover.1
-.TH ROLLOVER 1 "2026-12-11" "rollover 1.0.0" "User Commands"
+.TH ROLLOVER 1 "2026-12-11" "rollover 1.0.0-rc.1" "User Commands"
 .SH NAME
 rollover \- find 2036/2038 time bombs in firmware you cannot rebuild
 .SH SYNOPSIS
@@ -27,8 +27,9 @@ rollover \- find 2036/2038 time bombs in firmware you cannot rebuild
 .RB [ \-\-reproducible ]
 .RB [ \-\-evidence
 .IR FILE ]...
-.RB [ \-\-no\-heuristics " | " \-\-isolate " [" \-\-isolate\-timeout
-.IR SECONDS ]]
+.RB [ \-\-no\-heuristics " | " \-\-isolate " | " \-\-no\-isolate ]
+.RB [ \-\-isolate\-timeout
+.IR SECONDS ]
 .br
 .B rollover unpack
 .I IMAGE
@@ -235,21 +236,25 @@ Skip the heuristic stage (static binaries, system\-call scan, uClibc\-ng state, 
 truncation, NTP and GPS constants, DWARF assist).
 .TP
 .B \-\-isolate
-Run the heuristic stage, which uses the Capstone disassembler (C code), in separate
-worker processes.
-When bubblewrap works, each worker runs in the sandbox described under
-.BR SECURITY ;
-otherwise
-.B rollover
-warns and runs the workers as plain child processes with their own resource limits.
+Require the sandbox for the heuristic workers: exit with status 3 when bubblewrap
+cannot create it.
+By default the heuristic stage, which uses the Capstone disassembler (C code), runs in
+separate worker processes, each in the sandbox described under
+.B SECURITY
+when bubblewrap works, else as plain child processes with their own resource limits (and
+a warning).
 A worker that crashes or exceeds the time limit is replaced; the file it was working on
 gets a note and no heuristic facts.
 Recommended for firmware from untrusted sources.
 .TP
+.B \-\-no\-isolate
+Run the heuristic stage inside the
+.B rollover
+process.
+Only for trusted input.
+.TP
 .BI \-\-isolate\-timeout " SECONDS"
-With
-.BR \-\-isolate :
-time one file may take in a worker (default 300).
+Time one file may take in a heuristic worker (default 300).
 .SH CONFIRM OPTIONS
 .TP
 .BI \-\-at " TIME"
@@ -343,7 +348,7 @@ rollover scan rootfs/ \-\-format json \-\-format html \-o out/
 .fi
 .RE
 .PP
-Scan a vendor image with the heuristic stage isolated, failing CI on medium risk:
+Scan a vendor image, insisting on sandboxed heuristic workers, failing CI on medium risk:
 .PP
 .RS
 .nf
