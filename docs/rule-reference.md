@@ -36,7 +36,7 @@ sources behind each rule are in [RULES.md](RULES.md) and [RESEARCH.md](RESEARCH.
 | [RO-FS-003](#ro-fs-003) | File system limited to 2106/2107 | info | high | unix2106 | v0.3 |
 | [RO-FS-004](#ro-fs-004) | Old mke2fs | low | medium | unix2038 | v0.3 |
 | [RO-TZ-001](#ro-tz-001) | TZif version 1 only | medium | high | unix2038 | v0.3 |
-| [RO-UTMP-001](#ro-utmp-001) | 32-bit utmp/lastlog times | low | medium | unix2038 | after research item 6 |
+| [RO-UTMP-001](#ro-utmp-001) | 32-bit utmp/lastlog times | low | medium | unix2038 | not built (future work; research item 6 answered in M6) |
 | [RO-NTP-001](#ro-ntp-001) | BusyBox ntpd before 1.37.0 | high | high | ntp2036 | v0.3 |
 | [RO-NTP-002](#ro-ntp-002) | NTP offset constant without era handling | low | low | ntp2036 | v0.5 |
 | [RO-GPS-001](#ro-gps-001) | GPS time consumer | info | medium | wnro2038 | v0.5 |

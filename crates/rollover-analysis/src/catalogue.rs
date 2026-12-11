@@ -548,7 +548,7 @@ pub const RULES: &[RuleInfo] = &[
         Some(C::Medium),
         Some(D::Unix2038),
         "glibc < 2.40 with 32-bit signed utmp/lastlog times and utmp users.",
-        "after research item 6",
+        "not built (future work; research item 6 answered in M6)",
     ),
     with(
         rule(

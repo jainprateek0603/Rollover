@@ -216,7 +216,19 @@ The table is encoded in [`data/abi.toml`](../data/abi.toml).
   ([tzfile(5)](https://data.iana.org/time-zones/tzdb/tzfile.5.txt)); version 2+ add 64-bit
   data and a POSIX-TZ footer for future rules.
 - `zic` defaults to `-b slim` since tzcode 2020b (2020-10-06): minimal version 1 data.
-  How old 32-bit readers behave with slim files is a research item, not yet a rule.
+  How 32-bit readers behave with slim files (research item 5, read from source on
+  2026-12-11):
+  - glibc 2.28-2.33 (and later, where the code is unchanged) read the 64-bit
+    version 2+ block whenever the file has one, on every ABI (`time/tzfile.c`:
+    `if (trans_width == 4 && tzhead.tzh_version[0] != '\0')` switches to 8-byte
+    transitions; the times are kept as `__time64_t`). Slim files work.
+  - uClibc-ng 1.0.50 never reads TZif transitions: `tzset` takes a POSIX TZ string from
+    `TZ` or `/etc/TZ`, and with `__UCLIBC_FALLBACK_TO_ETC_LOCALTIME__` from the footer
+    line of a version 2+ `/etc/localtime` (`libc/misc/time/time.c`, `read_TZ_file`).
+    Slim files work for current rules (the footer is kept); historical transitions are
+    ignored with any file; version 1 files are refused.
+  - musl: not checked (its source host was not reachable). Open.
+  RO-TZ-001 (TZif version 1 only) stays the only rule; slim files are not flagged.
 
 ## 7. Language runtimes (static binaries without libc symbols)
 
@@ -270,7 +282,25 @@ The table is encoded in [`data/abi.toml`](../data/abi.toml).
     double 2208988800.0 (`0x41E07554FD000000`), not as a 32-bit word. Not run.
   - NTPsec 1.2.2 includes a build-date pivot (`PIVOT.h`, `libntp/ntp_calendar.c`); not
     examined further.
-  - ntpclient, lwIP SNTP and ntpdate/sntp: not examined.
+  - lwIP SNTP (read 2026-12-11): 2.0.3 decides the era by the top bit (RFC 4330:
+    `is_1900_based ? rx_secs - DIFF_SEC_1900_1970 : rx_secs + DIFF_SEC_1970_2036`);
+    2.1.0 and 2.2.1 treat NTP seconds as signed offsets from 2036-02-07 ("Representable
+    dates range from 1968 to 2104") and hand the integrator's `SNTP_SET_SYSTEM_TIME`
+    macro an unsigned 32-bit Unix time
+    ([sntp.c 2.2.1](https://github.com/lwip-tcpip/lwip/blob/STABLE-2_2_1_RELEASE/src/apps/sntp/sntp.c)).
+    The era is handled; whether 2038 is survived depends on the macro the firmware
+    provides (a signed 32-bit `time_t` there still fails in 2038).
+  - ntpdate and sntp (NTP reference implementation, `ntp-project/ntp` master, read
+    2026-12-11): offsets are differences of 64-bit `l_fp` timestamps (modulo 2^32
+    seconds, so correct across the era change while the clock is within 68 years), and
+    the clock is stepped through libntp's `step_systime`, which unfolds the era around a
+    pivot (`basedate_get_eracenter()` with 64-bit `time_t`, `0x7FFFFFFF` with 32-bit
+    `time_t`) ([ntpdate.c](https://github.com/ntp-project/ntp/blob/master/ntpdate/ntpdate.c),
+    [systime.c](https://github.com/ntp-project/ntp/blob/master/libntp/systime.c)).
+    Era handled; with 32-bit `time_t` the 2038 limit remains.
+  - ntpclient (Larry Doolittle): not examined - its only source host
+    (`doolittle.icarus.com`) and the Buildroot/OpenWrt source mirrors were not reachable
+    from the build environment. Open.
 - Constants as evidence (measured in M5): the NTP offset `0x83AA7E80` was found in none
   of the real clients above as a 32-bit word (systemd-timesyncd has the double; chrony,
   NTPsec and linuxptp `ts2phc` contain `0x7C558180`, which unsigned 32-bit code adds to
@@ -354,8 +384,20 @@ libraries, linking, kernel, file systems and runtimes. Session at FOSDEM 2026:
    every wall-clock read and set reaches the host C library; absolute `clock_nanosleep`
    and futex deadlines, message-queue deadlines and kernel timestamps do not.
 4. Era handling in systemd-timesyncd, ntpclient, OpenNTPD, lwIP SNTP, ntpdate/sntp.
-   **Partly answered in M5** from the source (section 8): chrony and OpenNTPD handle the
-   era; systemd-timesyncd stops synchronising in era 1; ntpclient, lwIP SNTP and
-   ntpdate/sntp remain open, and nothing was run against an era-1 server.
+   **Answered except ntpclient** (section 8): chrony, OpenNTPD, lwIP SNTP >= 2.0 and
+   ntpdate/sntp handle the era (read from source); systemd-timesyncd stops synchronising
+   in era 1. ntpclient remains open (source not reachable); nothing was run against an
+   era-1 server except BusyBox `ntpd` (`confirm --probe ntp`, M4). The knowledge base's
+   `[[ntp_client]]` list is unchanged: lwIP and ntpdate/sntp are not recognised in
+   binaries yet (future work).
 5. Behaviour of 32-bit TZif readers (old glibc, uClibc, musl < 1.2) with slim files.
-6. Exact `utmp` field widths per glibc ABI before and after 2.40.
+   **Answered for glibc and uClibc-ng** (section 6): both work with slim files; musl
+   remains open (source not reachable).
+6. Exact `utmp` field widths per glibc ABI before and after 2.40. **Answered**
+   (glibc `bits/utmp.h` at 2.39 and 2.40, NEWS of 2.40): on ABIs where
+   `__WORDSIZE_TIME64_COMPAT32` is set (NEWS names i386, powerpc64le, rv32, rv64 and
+   x86-64), `ll_time` and `ut_tv.tv_sec` are `int32_t` up to 2.39 (2038) and
+   `__uint32_t` from 2.40 (2106). On other ABIs `ll_time` is `__time_t` (the legacy
+   `long`, 32-bit on 32-bit ABIs in every version) and `ut_tv` is `struct timeval`.
+   RO-UTMP-001 (glibc < 2.40 on the ABIs named above, with objects using the utmp/wtmp
+   functions) can now be built; it is not built in v1.0 (future work).

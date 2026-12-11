@@ -109,7 +109,7 @@ userland's time64 calls from 5.1.
 | RO-FS-003 | File system limited to 2106/2107 (squashfs, jffs2, FAT, exFAT) | Info | High | 2106 | v2 |
 | RO-FS-004 | `mke2fs` from e2fsprogs < 1.46.4 in the image (creates 128-byte inodes on small file systems) | Low | Medium | 2038 | v2 |
 | RO-TZ-001 | Zoneinfo files are TZif version 1 only: no rules after 2037 | Medium | High | 2038 | v2 |
-| RO-UTMP-001 | glibc < 2.40 on an ABI with 32-bit signed `utmp`/`lastlog` times, and objects using `utmp`/`wtmp` APIs | Low | Medium | 2038 | v2, after research item 6 |
+| RO-UTMP-001 | glibc < 2.40 on an ABI with 32-bit signed `utmp`/`lastlog` times, and objects using `utmp`/`wtmp` APIs | Low | Medium | 2038 | not built; research item 6 answered in M6 (RESEARCH.md 12), future work |
 
 Remediation: recreate ext4 with 256-byte inodes (or `tune2fs -I 256` offline, after a
 backup); `xfs_admin -O bigtime=1` (xfsprogs >= 5.11, unmounted); regenerate zoneinfo with a
