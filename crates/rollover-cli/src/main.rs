@@ -106,13 +106,17 @@ struct ScanArgs {
     /// truncation, NTP and GPS constants).
     #[arg(long)]
     no_heuristics: bool,
-    /// Run the heuristic stage (Capstone, C code) in separate worker processes, in the
-    /// bubblewrap sandbox when it works. Recommended for untrusted firmware.
-    #[arg(long, conflicts_with = "no_heuristics")]
+    /// Require the bubblewrap sandbox for the heuristic workers: exit with status 3 when
+    /// it cannot be created (by default the workers then run as plain processes).
+    #[arg(long, conflicts_with_all = ["no_heuristics", "no_isolate"])]
     isolate: bool,
-    /// With --isolate: seconds one file may take in a worker before it is killed and the
+    /// Run the heuristic stage (Capstone, C code) inside the Rollover process instead of
+    /// in worker processes. Only for trusted input.
+    #[arg(long, conflicts_with = "no_heuristics")]
+    no_isolate: bool,
+    /// Seconds one file may take in a heuristic worker before the worker is killed and the
     /// file gets no heuristic facts.
-    #[arg(long, default_value_t = 300, requires = "isolate")]
+    #[arg(long, default_value_t = 300)]
     isolate_timeout: u64,
 }
 
@@ -181,7 +185,7 @@ enum Command {
     /// Print the heuristic facts of ELF files as JSON (maintainer tool).
     #[command(name = "__heur", hide = true)]
     HeurDump { files: Vec<PathBuf> },
-    /// Worker process of `scan --isolate` (requests on standard input).
+    /// Worker process of the heuristic stage of `scan` (requests on standard input).
     #[command(name = "__heur-worker", hide = true)]
     HeurWorker {
         #[arg(long)]
@@ -581,7 +585,7 @@ fn run_scan(a: ScanArgs) -> ExitCode {
     // Kept alive while workers run: the empty directory bound as their /out.
     let mut _iso_dir: Option<TempDir> = None;
     let mut opts = opts;
-    if a.isolate {
+    if !a.no_heuristics && !a.no_isolate {
         let dir = match TempDir::new() {
             Ok(t) => t,
             Err(e) => {
@@ -602,18 +606,30 @@ fn run_scan(a: ScanArgs) -> ExitCode {
             std::time::Duration::from_secs(a.isolate_timeout.max(1)),
             &dir.0,
         ) {
+            Ok(setup) if setup.sandboxed => opts.heuristics = Some(setup.handle),
+            Ok(setup) if a.isolate => {
+                eprintln!(
+                    "rollover: --isolate: the sandbox for the heuristic workers is not available ({})",
+                    setup.detail
+                );
+                return ExitCode::from(3);
+            }
             Ok(setup) => {
-                if !setup.sandboxed {
-                    eprintln!(
-                        "rollover: warning: --isolate without the sandbox ({}); heuristic workers run as plain processes",
-                        setup.detail
-                    );
-                }
+                eprintln!(
+                    "rollover: warning: heuristic workers run without the sandbox ({}); see --isolate",
+                    setup.detail
+                );
                 opts.heuristics = Some(setup.handle);
             }
-            Err(e) => {
+            Err(e) if a.isolate => {
                 eprintln!("rollover: --isolate: {e}");
                 return ExitCode::from(3);
+            }
+            Err(e) => {
+                eprintln!(
+                    "rollover: warning: heuristic workers cannot start ({e}); running the heuristic stage in-process"
+                );
+                opts.heuristics = Some(heur::handle(&kb));
             }
         }
         _iso_dir = Some(dir);

@@ -256,8 +256,24 @@ fn isolated_heuristics_give_the_same_report() {
     .build();
     t.put(b"sbin/static", &stat)
         .put(b"sbin/truncated", &stat[..stat.len().min(80)]);
-    let (a, _) = scan_json(&t.0, &["--reproducible"]);
+    // In-process heuristics against the default (worker processes).
+    let (a, _) = scan_json(&t.0, &["--reproducible", "--no-isolate"]);
     let out = rollover(&[
+        "scan",
+        t.0.to_str().unwrap(),
+        "--format",
+        "json",
+        "--reproducible",
+    ]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.code().is_some_and(|c| c <= 1), "{err}");
+    assert_eq!(
+        String::from_utf8_lossy(&a),
+        String::from_utf8_lossy(&out.stdout),
+        "heuristic workers change the report"
+    );
+    // --isolate requires the sandbox: the same report, or exit status 3 without it.
+    let strict = rollover(&[
         "scan",
         t.0.to_str().unwrap(),
         "--format",
@@ -265,24 +281,22 @@ fn isolated_heuristics_give_the_same_report() {
         "--reproducible",
         "--isolate",
     ]);
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.code().is_some_and(|c| c <= 1), "{err}");
-    assert_eq!(
-        String::from_utf8_lossy(&a),
-        String::from_utf8_lossy(&out.stdout),
-        "--isolate changes the report"
-    );
     if std::env::var_os("ROLLOVER_REQUIRE_SANDBOX").is_some() {
         assert!(!err.contains("without the sandbox"), "{err}");
+        assert_eq!(strict.status.code(), out.status.code());
+        assert_eq!(strict.stdout, out.stdout);
+    } else {
+        assert!(strict.status.code() == out.status.code() || strict.status.code() == Some(3));
     }
-    // --isolate and --no-heuristics exclude each other.
-    let bad = rollover(&[
-        "scan",
-        t.0.to_str().unwrap(),
-        "--isolate",
-        "--no-heuristics",
-    ]);
-    assert_eq!(bad.status.code(), Some(2));
+    // Conflicting options.
+    for bad in [
+        ["--isolate", "--no-heuristics"],
+        ["--isolate", "--no-isolate"],
+        ["--no-isolate", "--no-heuristics"],
+    ] {
+        let o = rollover(&["scan", t.0.to_str().unwrap(), bad[0], bad[1]]);
+        assert_eq!(o.status.code(), Some(2), "{bad:?}");
+    }
 }
 
 #[test]

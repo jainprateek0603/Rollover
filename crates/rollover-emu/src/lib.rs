@@ -1012,7 +1012,10 @@ mod tests {
         std::fs::write(d.join("logs/out-1"), b"guest output").unwrap();
         std::os::unix::fs::symlink(&secret, d.join("logs/out-2")).unwrap();
         std::os::unix::fs::symlink(&d, d.join("linkdir")).unwrap();
-        assert_eq!(super::read_capped(&d.join("logs/out-1"), 100), b"guest output");
+        assert_eq!(
+            super::read_capped(&d.join("logs/out-1"), 100),
+            b"guest output"
+        );
         assert!(super::read_capped(&d.join("logs/out-2"), 100).is_empty());
         assert!(super::read_capped(&d.join("linkdir/secret"), 100).is_empty());
         assert_eq!(super::read_capped(&d.join("logs/out-1"), 5), b"guest");

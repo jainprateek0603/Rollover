@@ -1,0 +1,383 @@
+.\" Manual page for rollover. Source: docs/rollover.1 in the Rollover repository.
+.\" View with: man ./docs/rollover.1
+.TH ROLLOVER 1 "2026-12-11" "rollover 1.0.0" "User Commands"
+.SH NAME
+rollover \- find 2036/2038 time bombs in firmware you cannot rebuild
+.SH SYNOPSIS
+.B rollover scan
+.I PATH
+.RB [ \-\-format
+.IR FORMAT ]...
+.RB [ \-o
+.IR DIR ]
+.RB [ \-\-fail\-on
+.IR RISK ]
+.RB [ \-\-rootfs
+.IR DIR ]
+.RB [ \-\-work\-dir
+.IR DIR ]
+.RB [ \-\-jobs
+.IR N ]
+.RB [ \-\-max\-file\-size
+.IR SIZE ]
+.RB [ \-\-kb
+.IR DIR ]
+.RB [ \-\-config
+.IR FILE ]
+.RB [ \-\-reproducible ]
+.RB [ \-\-evidence
+.IR FILE ]...
+.RB [ \-\-no\-heuristics " | " \-\-isolate " [" \-\-isolate\-timeout
+.IR SECONDS ]]
+.br
+.B rollover unpack
+.I IMAGE
+.B \-o
+.I DIR
+.RB [ \-\-format " text|json] [" \-\-config
+.IR FILE ]
+.br
+.B rollover diff
+.I OLD.json NEW.json
+.RB [ \-\-format " text|json]"
+.br
+.B rollover confirm
+.I ROOTFS
+.B \-\-probe
+.IR PROBE ...
+.RB [ \-\-at
+.IR TIME ]
+.RB [ \-\-qemu\-dir
+.IR DIR ]
+.RB [ \-\-timeout
+.IR SECONDS ]
+.RB [ \-\-format " text|json] [" \-o
+.IR FILE ]
+.RB [ \-\-config
+.IR FILE ]
+.br
+.B rollover explain
+.I RULE\-ID
+.br
+.B rollover rules
+.RB [ \-\-format " text|markdown|json]"
+.br
+.B rollover schema
+.br
+.B rollover kb
+.RB ( list " | " show
+.IR KEY " | "
+.BR verify )
+.RB [ \-\-kb
+.IR DIR ]
+.SH DESCRIPTION
+.B rollover
+examines embedded\-Linux firmware \(em whole images, root file systems and single ELF
+files \(em for code that will mishandle time when 32\-bit counters roll over: the end of
+NTP era 0 (2036\-02\-07), the signed 32\-bit
+.I time_t
+overflow (2038\-01\-19), the 10\-bit GPS week number (2038\-11\-21) and unsigned 32\-bit
+seconds (2106\-02\-07).
+It needs no source code.
+.PP
+For every ELF object it reports the ABI, the C library, the language runtime, the
+.I time ABI
+(time32, time64, mixed, none\-observed or unknown) and findings.
+Each finding has a rule ID, a risk (high, medium, low, info), a confidence, the date it
+concerns, the evidence, the expected failure and a remediation.
+Libraries are resolved the way the C library's loader would resolve them inside the root,
+so a time64 program that uses a time32 library (or the reverse) is reported.
+For images it also reports the kernel version and configuration, file systems whose
+time stamps end early, time\-zone files and known\-bad component versions.
+.PP
+There is no "safe" label: the clean result is "no issue found", always listed with what
+could not be checked (rule RO\-META\-002).
+.PP
+Static analysis never executes anything from the input.
+Only
+.B confirm
+runs programs of the root file system, and only inside the execution sandbox.
+.SH COMMANDS
+.TP
+.B scan \fIPATH\fR
+Analyse
+.IR PATH :
+a root file system directory, one ELF file, or a firmware image (any other file), which
+is unpacked with unblob inside a bubblewrap sandbox first.
+The report goes to standard output (text by default) or, with
+.BR \-o ,
+into
+.IR DIR /report. FORMAT .
+.TP
+.B unpack \fIIMAGE\fR \-o \fIDIR\fR
+Unpack a firmware image in the sandbox into
+.I DIR
+(created if absent, must be empty, kept afterwards) and list the chunks, problems and
+root file systems found.
+.TP
+.B diff \fIOLD.json NEW.json\fR
+Compare two JSON reports, for example a firmware and its upgrade: C library, kernel,
+components, objects by time ABI, findings added and removed, and objects whose time ABI
+changed.
+.TP
+.B confirm \fIROOTFS\fR \-\-probe \fIPROBE\fR...
+Run the root's own tools under QEMU user mode in the execution sandbox with a shifted
+virtual wall clock.
+.I PROBE
+is one of
+.B epoch
+(format 2^31 seconds with the root's
+.BR date ),
+.B clock
+(read the clock at
+.BR \-\-at ,
+default 2038\-01\-19T03:14:30Z),
+.B filetime
+(store and read back a file time after 2038),
+.B ntp
+(synchronise
+.B ntpd
+against a fake server in NTP era 1) or
+.BI bin: PATH
+(compare
+.I PATH
+.B \-\-version
+at 2037 and 2039).
+Every probe makes a control run first; a probe whose control run fails is
+.IR inconclusive .
+Use
+.B \-\-format json \-o
+.I FILE
+and pass the file to
+.B scan \-\-evidence
+to merge the results into a report.
+.TP
+.B explain \fIRULE\-ID\fR
+Describe a rule: what it detects, why, the sources, the remediation.
+.TP
+.B rules
+List every rule.
+.TP
+.B schema
+Print the JSON Schema of the report
+.RB ( rollover.report/1 ).
+.TP
+.B kb list\fR | \fBshow \fIKEY\fR | \fBverify
+Inspect the knowledge base: list entry keys, show one entry as JSON, or validate it and
+print its version and hash.
+.SH SCAN OPTIONS
+.TP
+.BI \-\-format " text|json|html|sarif"
+Output format.
+Repeat for several formats (requires
+.BR \-o ).
+JSON is the canonical output; HTML is one self\-contained file without JavaScript;
+SARIF 2.1.0 is for code\-scanning dashboards.
+.TP
+.BI \-o " DIR\fR, " \-\-output " DIR"
+Write
+.BR report.txt ,
+.BR report.json ,
+.B report.html
+or
+.B report.sarif
+into
+.IR DIR .
+.TP
+.BI \-\-fail\-on " high|medium|low|never"
+Exit with status 1 when an unsuppressed finding of this risk or higher exists.
+Default: high.
+.TP
+.BI \-\-rootfs " DIR"
+Root file system to analyse, relative to
+.I PATH
+(directory input) or to the extraction directory (image input).
+Default for images: the largest root found.
+.TP
+.BI \-\-work\-dir " DIR"
+Unpack images into
+.I DIR
+and keep it (created if absent, must be empty).
+Default: a private temporary directory (mode 0700) removed after the run.
+.TP
+.BI \-\-jobs " N"
+Worker threads (default: number of CPUs).
+.TP
+.BI \-\-max\-file\-size " SIZE"
+Largest ELF file read, as bytes or with a K, M or G suffix.
+Default: 256M.
+.TP
+.BI \-\-kb " DIR"
+Knowledge\-base directory replacing the embedded one.
+.TP
+.BI \-\-config " FILE"
+Read limits, report options,
+.B [unpack]
+limits and tools, and suppressions from a TOML file (see
+.BR rollover.toml.example ).
+Command\-line options win.
+The configuration is never read from the scanned tree.
+.TP
+.B \-\-reproducible
+Omit start time and duration, so that two runs on the same input give byte\-identical
+reports.
+.TP
+.BI \-\-evidence " FILE"
+Merge a
+.B rollover confirm \-\-format json
+result.
+Failed probes become RO\-DYN findings; passed probes add evidence without removing
+findings.
+Repeatable.
+.TP
+.B \-\-no\-heuristics
+Skip the heuristic stage (static binaries, system\-call scan, uClibc\-ng state, 32\-bit
+truncation, NTP and GPS constants, DWARF assist).
+.TP
+.B \-\-isolate
+Run the heuristic stage, which uses the Capstone disassembler (C code), in separate
+worker processes.
+When bubblewrap works, each worker runs in the sandbox described under
+.BR SECURITY ;
+otherwise
+.B rollover
+warns and runs the workers as plain child processes with their own resource limits.
+A worker that crashes or exceeds the time limit is replaced; the file it was working on
+gets a note and no heuristic facts.
+Recommended for firmware from untrusted sources.
+.TP
+.BI \-\-isolate\-timeout " SECONDS"
+With
+.BR \-\-isolate :
+time one file may take in a worker (default 300).
+.SH CONFIRM OPTIONS
+.TP
+.BI \-\-at " TIME"
+Virtual time of the clock probe: seconds since the epoch or
+.IR YYYY\-MM\-DD T HH:MM:SS Z.
+.TP
+.BI \-\-qemu\-dir " DIR"
+Directory searched first for
+.BI qemu\- ARCH
+(then
+.BR PATH ).
+The emulator must be dynamically linked (package
+.BR qemu\-user ;
+.B qemu\-user\-static
+cannot load the clock shim).
+.TP
+.BI \-\-timeout " SECONDS"
+Wall\-clock limit per guest run (default 20).
+.SH EXIT STATUS
+.TP
+.B 0
+No unsuppressed finding at or above
+.B \-\-fail\-on
+(for
+.BR confirm :
+no probe failed).
+.TP
+.B 1
+Such findings exist (for
+.BR confirm :
+a probe failed).
+.TP
+.B 2
+Usage or configuration error.
+.TP
+.B 3
+The analysis could not run (unreadable input, the sandbox, unblob or the clock shim
+unavailable).
+.SH FILES
+.TP
+.B rollover.toml
+Configuration, read only from
+.BR \-\-config .
+Sections
+.BR [limits] ,
+.BR [report] ,
+.B [unpack]
+and
+.BR [[suppress]] ;
+see
+.B rollover.toml.example
+in the source distribution.
+A suppression names a rule, optionally a path glob, and a mandatory reason; suppressed
+findings stay in every report, marked with the reason.
+.TP
+.B $TMPDIR/rollover\-*
+Temporary extraction and work directories, mode 0700, removed after the run.
+.SH ENVIRONMENT
+.TP
+.B TMPDIR
+Where temporary directories are created (default
+.BR /tmp ).
+.SH SECURITY
+Treat firmware as hostile.
+Parsers are written in Rust without unsafe code, with size and count limits and per\-file
+panic isolation, and are fuzzed.
+Symbolic links in the input are never followed outside the root.
+.PP
+Unpacking and
+.B confirm
+need
+.BR bwrap (1)
+(bubblewrap, with unprivileged user namespaces) and
+.BR prlimit (1).
+The sandbox has no network, a minimal read\-only view of the host, uid 65534, no
+capabilities, resource limits and a wall\-clock limit;
+.B confirm
+adds a seccomp deny\-list (including every call that sets the host clock) and a throwaway
+copy of the root.
+.B rollover
+refuses to unpack or confirm when the sandbox cannot be created.
+.PP
+Reports contain paths, symbols, versions and matched constants, never file contents.
+Everything runs locally; there is no network access and no telemetry.
+.SH EXAMPLES
+Scan an unpacked root file system and write JSON and HTML reports:
+.PP
+.RS
+.nf
+rollover scan rootfs/ \-\-format json \-\-format html \-o out/
+.fi
+.RE
+.PP
+Scan a vendor image with the heuristic stage isolated, failing CI on medium risk:
+.PP
+.RS
+.nf
+rollover scan firmware.bin \-\-isolate \-\-fail\-on medium
+.fi
+.RE
+.PP
+Confirm with the root's own tools and merge the evidence:
+.PP
+.RS
+.nf
+rollover confirm rootfs/ \-\-probe epoch \-\-probe clock \-\-format json \-o ev.json
+rollover scan rootfs/ \-\-evidence ev.json
+.fi
+.RE
+.PP
+Compare a firmware and its upgrade:
+.PP
+.RS
+.nf
+rollover scan old/ \-\-format json \-\-reproducible > old.json
+rollover scan new/ \-\-format json \-\-reproducible > new.json
+rollover diff old.json new.json
+.fi
+.RE
+.SH SEE ALSO
+.BR bwrap (1),
+.BR prlimit (1),
+.BR qemu\-user (1),
+.BR unblob (1).
+.PP
+The user guide (docs/USER\-GUIDE.md), the rule reference (docs/rule\-reference.md) and
+the threat model (docs/THREAT\-MODEL.md) in the source distribution and at
+https://github.com/jainprateek0603/rollover.
+.SH BUGS
+Known limitations are listed in the user guide under "What Rollover cannot see".
+Report problems at https://github.com/jainprateek0603/rollover/issues.
