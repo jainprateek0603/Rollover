@@ -141,7 +141,22 @@ running as root, 4 CPUs, Rust 1.97.0 stable, 1.85 and nightly, `RUSTFLAGS=-D war
 all 18 toolchains built (not only the CI subset). The jobs ran while fuzzers used the
 CPUs (`nice`), except perf.
 
-CI-PLACEHOLDER
+| CI job | Command(s) | Result |
+|---|---|---|
+| fmt | `cargo fmt --all --check` | pass |
+| clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` | pass |
+| test | `cargo test --workspace --locked`; `cargo run --locked -p rollover-cli -- --version`; `python3 tools/check-deps.py` | pass: 179 tests, 0 failed; `rollover 1.0.0-rc.1`; dependency rules ok (12 crates) |
+| msrv | `cargo +1.85 check --workspace --all-targets --locked` | pass |
+| deny | `cargo deny --locked check advisories bans licenses sources` (0.22.3) | pass (duplicate-version warnings for `syn`, `winnow`) |
+| audit | `cargo audit --deny warnings` (0.23.0, 1,641 advisories) | pass, 92 crates (Capstone's C advisories are outside RustSec: SECURITY-REVIEW SR-04) |
+| corpus | `gen-expected.py --check`; `fetch-toolchains.py` (all 18); `build.py` (all); `verify.py`; release build; `evaluate.py`; `cargo test -p rollover-elf --test corpus` | pass: 1,900 objects, 0 mismatches; M1/M2 criteria 7/7; corpus test ok |
+| unpack | `ROLLOVER_REQUIRE_SANDBOX=1 ROLLOVER_REQUIRE_UNBLOB=1 cargo test --locked -p rollover-sandbox -p rollover-image -p rollover-unpack -p rollover-cli`; `corpus/firmware.py`; `corpus/evaluate-firmware.py` | pass: 76 tests, none skipped; M3 criteria all met, four bombs inside limits (unblob 26.11.26, now under seccomp) |
+| confirm | shim with `-Wall -Wextra -Werror`; `ROLLOVER_REQUIRE_SANDBOX=1 cargo test --locked -p rollover-sandbox -p rollover-emu -p rollover-cli`; `fetch-busybox.py`; `evaluate-dynamic.py`; `spike/run.py` | pass: 60 tests; 92 probe results, 0 mismatches, evidence merge ok; spike 48 runs |
+| heuristics | `corpus/heur/build.py`; `fetch-timeclients.py`; `cargo test -p rollover-heur -p rollover-elf -p rollover-analysis`; release build; `corpus/evaluate-heuristics.py` (all toolchains) | pass: sections A-E and G as in M5 (time32 precision 1.00, unknown rate 0.504), now through sandboxed workers |
+| kb-reproducible | `tools/kbgen.py -o OUT` + diff; `tools/sysgen.py -o OUT` + diff | pass (both identical) |
+| perf | `synth-tree`; `rollover scan TREE --jobs 4 --format json --fail-on never` | pass: 3,430-3,520 ms (limit 10,000) with the default sandboxed workers |
+| fuzz | `cargo +nightly fuzz run -O T -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10` for all 8 targets | pass, no crash: elf_facts 1.46 M runs, dynamic_segment 3.03 M, saferoot_resolver 2.02 M, loader_config 0.74 M, image_facts 1.75 M, confirm_logs 1.77 M, heur_scan 0.46 M (unseeded), dwarf_summary 4.24 M; plus the one-hour runs above |
+| (release, not a CI job) | `python3 tools/release.py --verify` | pass on commit 735578e (code identical to the PR head; later commits change only this file): each target built twice from scratch, identical; x86-64 binary `a0b3e68d...1276b3`, AArch64 `b3c0eb82...d861cb`; the x86-64 release binary gave the same `corpus/out` report with `--isolate` and ran `confirm --probe epoch --probe clock` (embedded shim loaded by the host qemu-arm). Not yet compared across two machines |
 
 The host clock (`date -u`) was unchanged after the confirm batch (16:38-16:43 UTC) and
 after every other batch; all guest execution went through `rollover confirm` and its
