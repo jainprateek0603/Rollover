@@ -205,7 +205,17 @@ fn host_path(image: &Path, extract: &Path, rel: &PathText) -> Option<PathBuf> {
     {
         return None;
     }
-    Some(extract.join(p))
+    // A directory on the way may be a symbolic link that unblob did not rewrite (a crafted
+    // archive): never read through one. Nothing writes the extraction directory any more.
+    let mut cur = extract.to_path_buf();
+    let mut comps = p.components().peekable();
+    while let Some(c) = comps.next() {
+        cur.push(c);
+        if comps.peek().is_some() && !std::fs::symlink_metadata(&cur).is_ok_and(|m| m.is_dir()) {
+            return None;
+        }
+    }
+    Some(cur)
 }
 
 /// Reads `len` bytes at `offset` of a regular file (no symlink is followed).

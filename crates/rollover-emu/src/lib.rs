@@ -297,9 +297,21 @@ fn clean(bytes: &[u8], max: usize) -> String {
         .collect()
 }
 
+/// Reads a file from the work directory, which the guest can write: a symbolic link
+/// planted by the guest (`/work/logs/out-1 -> /etc/shadow`) must not make Rollover read a
+/// host file into the report. Refuses anything but a regular file in a real directory.
+/// The guest's processes are gone when this runs (the sandbox's PID namespace ends with
+/// the run), so nothing changes between the check and the read.
 fn read_capped(p: &Path, max: usize) -> Vec<u8> {
     use std::io::Read;
     let mut v = Vec::new();
+    let file_ok = std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file());
+    let dir_ok = p
+        .parent()
+        .is_some_and(|d| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()));
+    if !file_ok || !dir_ok {
+        return v;
+    }
     if let Ok(f) = std::fs::File::open(p) {
         let _ = f.take(max as u64).read_to_end(&mut v);
     }
@@ -989,6 +1001,23 @@ fn me_qemu(res: &mut ProbeResult, q: String) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn guest_symlinks_in_the_work_directory_are_not_followed() {
+        let d = std::env::temp_dir().join(format!("rollover-readcap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("logs")).unwrap();
+        let secret = d.join("secret");
+        std::fs::write(&secret, b"host secret").unwrap();
+        std::fs::write(d.join("logs/out-1"), b"guest output").unwrap();
+        std::os::unix::fs::symlink(&secret, d.join("logs/out-2")).unwrap();
+        std::os::unix::fs::symlink(&d, d.join("linkdir")).unwrap();
+        assert_eq!(super::read_capped(&d.join("logs/out-1"), 100), b"guest output");
+        assert!(super::read_capped(&d.join("logs/out-2"), 100).is_empty());
+        assert!(super::read_capped(&d.join("linkdir/secret"), 100).is_empty());
+        assert_eq!(super::read_capped(&d.join("logs/out-1"), 5), b"guest");
+        let _ = std::fs::remove_dir_all(&d);
+    }
     use super::*;
 
     #[test]

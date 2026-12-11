@@ -208,6 +208,15 @@ fn chunk_files_outside_the_extraction_directory_are_not_read() {
             "{bad}"
         );
     }
+    // A directory symlink left in the extraction (escaping) is not read through.
+    std::os::unix::fs::symlink("/etc", extract.join("etc")).unwrap();
+    std::fs::create_dir_all(extract.join("real")).unwrap();
+    let rel = |s: &str| PathText::from_bytes(s.as_bytes());
+    assert!(host_path(&d.0.join("img"), &extract, &rel("etc/passwd")).is_none());
+    assert_eq!(
+        host_path(&d.0.join("img"), &extract, &rel("real/f")),
+        Some(extract.join("real/f"))
+    );
 }
 
 #[test]
