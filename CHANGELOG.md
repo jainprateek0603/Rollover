@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.0.0-rc.1 (milestone M6, release candidate)
+
+- **Heuristic stage in worker processes by default** (THREAT-MODEL T16, decision D12):
+  `rollover __heur-worker` processes started from the same executable, each in the
+  bubblewrap sandbox with the seccomp deny-list when bubblewrap works, else as plain
+  processes with their own limits and a warning. A worker that crashes, hangs past
+  `--isolate-timeout` (300 s per file) or answers garbage is replaced and the file gets
+  a note instead of heuristic facts. `--isolate` requires the sandbox (exit 3 without
+  it), `--no-isolate` runs the stage in-process. Reports are byte-identical in every
+  mode. Reason: Capstone 5.0.6 advisory CVE-2025-68114 (SECURITY-REVIEW SR-04).
+- New `rollover_sandbox::Sandbox::spawn_piped` for long-lived sandboxed workers.
+- **Security review** (docs/SECURITY-REVIEW.md): `confirm` no longer reads guest output
+  or QEMU logs through symbolic links the guest planted in its work directory (SR-01,
+  host file disclosure into the report); chunk files and unblob logs are never read
+  through symbolic links (SR-02, SR-03); the unpack sandbox now installs the seccomp
+  deny-list on x86-64 and AArch64 hosts (SR-05).
+- **Release builds**: `tools/release.py` builds static musl binaries for x86-64 and
+  AArch64 with pinned Rust 1.97.0 and Bootlin musl toolchains, reproducibly (`--verify`
+  builds twice and compares), with archives, `SHA256SUMS` and `provenance.json`;
+  docs/RELEASING.md is the release checklist.
+- **Documentation**: manual page `docs/rollover.1` (a test checks that it names every
+  option and the version), user guide `docs/USER-GUIDE.md`, README with real example
+  output, architecture 14.2 (workers), decisions D12 and D13, threat model at v1.0.
+- Research items 4-6 answered from source (RESEARCH.md 6, 8, 12): lwIP SNTP and
+  ntpdate/sntp handle the NTP era; glibc >= 2.28 and uClibc-ng read slim TZif files;
+  glibc utmp/lastlog seconds are `int32_t` up to 2.39 and `__uint32_t` from 2.40 on the
+  `__WORDSIZE_TIME64_COMPAT32` ABIs. ntpclient and musl's TZif reader stay open (sources
+  not reachable). RO-UTMP-001 is now documented as future work.
+- `HeurFacts` deserialises with defaults for omitted fields (`#[serde(default)]`); the
+  JSON Schema marks those fields' defaults.
+- One-hour fuzz runs for `loader_config`, `image_facts`, `confirm_logs`, `heur_scan` and
+  `dwarf_summary` (every target has now had one).
+
 ## 0.5.0 (milestone M5, heuristics)
 
 - New crate `rollover-heur`, the only one that links Capstone (decision D9 accepted):
