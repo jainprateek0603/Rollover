@@ -71,7 +71,19 @@ Each target ran for 3,600 s (libFuzzer via cargo-fuzz 0.13.2, nightly Rust,
 `-rss_limit_mb=2048 -timeout=10`), the five newer targets in parallel on 4 cores,
 seeded as noted.
 
-FUZZ-TABLE-PLACEHOLDER
+| Target | Parser | Seeds | Runs | Peak RSS | Result |
+|---|---|---|---|---|---|
+| `loader_config` | `ld.so.conf` and musl path files, include globs | host `ld.so.conf` files | 6,705,461 | 1,030 MiB | no crash, no timeout |
+| `image_facts` | kernel banner and `IKCONFIG`, superblocks, TZif header, component versions | zoneinfo files, an ext4 header, a banner | 18,730,114 | 709 MiB | no crash, no timeout |
+| `confirm_logs` | strace and clock-shim logs of `confirm` | sample log lines | 28,910,144 | 579 MiB | no crash, no timeout |
+| `heur_scan` | whole heuristic stage incl. Capstone | 86 ELF files from the arm, i686, aarch64 and musl cross libraries | 62,421 | 679 MiB | no crash, no timeout |
+| `dwarf_summary` | DWARF reader | sections of the two debug-info fixtures | 55,122,709 | 531 MiB | no crash, no timeout |
+| `elf_facts`, `dynamic_segment`, `saferoot_resolver` | ELF facts, dynamic segment, SafeRoot | corpus | 6.93 M / 22.1 M / 81.8 M (M1, one hour each) | 500-656 MiB | no crash (M1); 60 s smoke runs on this commit: see STATUS.md |
+
+All five runs: 3,601 s on 2026-12-11 15:57-16:58 UTC, cargo-fuzz 0.13.2, nightly Rust,
+`-rss_limit_mb=2048 -timeout=10`, no artifact written. `heur_scan` is slow per input
+(about 17 runs/s with inputs up to 256 KiB), so its coverage is the thinnest; it
+reached 3,138 edges.
 
 ## 5. Threat model status at v1.0
 

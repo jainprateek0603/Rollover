@@ -86,11 +86,42 @@ when the host is unreachable), (4) a hosted CI run. Then follow RELEASING.md ste
 
 ### Performance and profiling
 
-PERF-PLACEHOLDER
+Idle machine, 4 CPUs, release build, `--jobs 4`, three runs each (seconds, peak RSS of
+the Rollover process):
+
+| Input | default (sandboxed workers) | `--isolate` | `--no-isolate` | `--no-heuristics` |
+|---|---|---|---|---|
+| synthetic tree, 10,000 files / 2,000 ELF (CI `perf` job, limit 10 s) | 3.43-3.52 s, 31 MB | 3.78-3.90 s, 31 MB | 2.48-2.60 s, 30 MB | 2.21-2.32 s, 29 MB |
+| `corpus/out`, 1,938 files of real cross-compiled binaries | 6.54 s, 51 MB | - | 6.56 s, 206 MB | 0.39 s, 45 MB |
+| one ELF file (`/usr/bin/ls`) | 0.13 s | - | 0.01 s | - |
+
+Reports were byte-identical with and without workers (`corpus/out`). The workers cost
+about 0.13 s to start the sandbox and about 1 s on the synthetic tree (copying 545 MiB
+of ELF data to workers); on real binaries the disassembly dominates and the cost
+disappears, and the parent process uses a quarter of the memory.
+
+Profile (`perf record`, `--no-isolate`, `corpus/out`): 54 % of the time is in
+`rollover_heur::decode::decode`, almost all of it inside Capstone's `cs_disasm`, where
+instruction printing (`AArch64_printInst`, `Mips_printInst`, `PPC_printInst`: alias
+tables searched with `memcmp`/`strcmp`) costs the most; then constant scan 4.5 %, marker
+search 3.7 %, malloc/free about 15 %, ELF string scan 2 %, SHA-256 1.5 %. The stage
+needs Capstone's mnemonic text, so no change was made: the CI limit is met with a wide
+margin, and a faster path would mean decoding without text (Capstone 6 offers more
+detail fields; future work).
 
 ### Fuzzing (3,600 s each, no crash)
 
-FUZZ-PLACEHOLDER
+| Target | Runs | Peak RSS | Result |
+|---|---|---|---|
+| `loader_config` | 6,705,461 | 1,030 MiB | no crash |
+| `image_facts` | 18,730,114 | 709 MiB | no crash |
+| `confirm_logs` | 28,910,144 | 579 MiB | no crash |
+| `heur_scan` (seeded with 86 cross-library ELF files) | 62,421 | 679 MiB | no crash |
+| `dwarf_summary` | 55,122,709 | 531 MiB | no crash |
+
+In parallel on 4 cores, 15:57-16:58 UTC, cargo-fuzz 0.13.2, `-rss_limit_mb=2048
+-timeout=10`. `elf_facts`, `dynamic_segment` and `saferoot_resolver` had their hour in
+M1. Details: SECURITY-REVIEW.md section 4.
 
 ### Corpus results (unchanged from M5)
 

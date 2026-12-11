@@ -293,9 +293,10 @@ its match count.
 ## 10. Performance
 
 Measured on 4 cores (docs/STATUS.md has the current numbers): a synthetic tree of
-10,000 files with 2,000 ELF objects takes about 3 s with heuristics; starting the
-sandboxed workers adds about 0.13 s, copying each file to a worker little more
-(STATUS.md has the measurements). Memory grows with the number of ELF objects and with
+10,000 files with 2,000 ELF objects takes about 3.5 s (2.5 s with `--no-isolate`,
+2.3 s with `--no-heuristics`); on real binaries the disassembly dominates and the
+workers cost little beyond about 0.13 s to start the sandbox (STATUS.md has the
+measurements). Memory grows with the number of ELF objects and with
 `--jobs` x the largest file read. Lower `--jobs` on small machines; raise
 `--max-file-size` only when large binaries are expected.
 
