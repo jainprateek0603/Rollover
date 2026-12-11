@@ -283,6 +283,10 @@ def main():
         "artifacts": [],
     }
     sums = []
+    # Always from scratch: no build product of an earlier run can end up in the binary.
+    for d in ("release-build", "release-build-verify"):
+        if (REPO / "target" / d).exists():
+            shutil.rmtree(REPO / "target" / d)
     for target in targets:
         spec = TARGETS[target]
         rustc = check_rust(target)
