@@ -1,12 +1,13 @@
 # Rollover architecture
 
-Status: v0.5 (milestone M5) implements sections 5-14 for root file system directories,
+Status: v1.0 (milestone M6) implements sections 5-14 for root file system directories,
 single ELF files and firmware images (section 13: sandboxed unblob, root discovery,
 kernel, file systems, time-zone data, component versions), with SARIF output,
 `rollover diff`, dynamic confirmation (section 12: `rollover confirm` under qemu-user
 with the clock shim) and the heuristic stage (section 14: static binaries, syscall-number
-scan, uClibc-ng library state, truncation, NTP/GPS, DWARF assist).
-Sections 8.9, 8.10, 12.1, 13.1 and 14.1 list how v0.1-v0.5 settle details this design
+scan, uClibc-ng library state, truncation, NTP/GPS, DWARF assist), which runs in
+sandboxed worker processes (section 14.2).
+Sections 8.9, 8.10, 12.1, 13.1, 14.1 and 14.2 list how v0.1-v1.0 settle details this design
 leaves open.
 Facts referenced here are verified in
 [RESEARCH.md](RESEARCH.md); the reasons behind major choices are in
@@ -416,6 +417,8 @@ overridden with `--kb DIR`. It has its own version; reports record KB version an
 rollover scan <PATH> [--format text|json|html|sarif]... [-o DIR] [--fail-on high|medium|low|never]
                      [--rootfs DIR] [--work-dir DIR] [--jobs N] [--max-file-size SIZE]
                      [--kb DIR] [--config rollover.toml] [--reproducible]
+                     [--evidence FILE]... [--no-heuristics | --isolate | --no-isolate]
+                     [--isolate-timeout S]                            (v0.4, v0.5, v1.0)
 rollover explain <RULE-ID>
 rollover rules [--format text|markdown|json]                          (v0.2)
 rollover schema                                                       (v0.2)
@@ -675,6 +678,34 @@ Results attach to the matching findings as `Dynamic` evidence.
   per function, 200,000 symbols, DWARF 10,000 units / 2 million entries / 50,000
   functions; a limit adds a note and never a verdict.
 
+### 14.2 How v1.0 settles open details: heuristic workers
+
+- **Default**: the CLI passes an `Isolated` implementation of the `Heuristics` trait
+  (`crates/rollover-cli/src/isolate.rs`) instead of the in-process engine. It starts
+  worker processes from its own executable (`rollover __heur-worker [--kb DIR]`), at most
+  one per analysis thread, and reuses them.
+- **Sandbox**: when bubblewrap works (`rollover_sandbox::Sandbox::new`), each worker runs
+  through `Sandbox::spawn_piped` with the confirm sandbox's settings minus the root copy:
+  new namespaces, no network, read-only system directories, the executable and a custom
+  knowledge base bound read-only under `/rollover`, an empty `/out`, uid 65534 (also
+  outside when Rollover runs as root), the seccomp deny-list, `prlimit` (4 GiB address
+  space, 1 MiB files, 64 open files). Otherwise the workers are plain child processes
+  with a cleared environment. Every worker limits itself (address space, no core files,
+  no file writes, 16 descriptors, `no_new_privs`) before it reads a request.
+- **Protocol** (standard input and output, little-endian): the worker greets with
+  `RHWORK01`; a request is one flag byte (the `HeurRequest` fields), a `u64` length and
+  the file's bytes; the answer is a `u64` length (at most 64 MiB) and the JSON of
+  `HeurFacts`. A reader and a writer thread per worker let the caller wait with a time
+  limit (`--isolate-timeout`, 300 s per file).
+- **Failure**: a worker that dies, times out, closes a pipe or answers something that is
+  not valid `HeurFacts` JSON is killed; the file gets the note "isolated heuristic worker
+  failed (...)" and no heuristic facts (so `unknown` where the heuristics would have
+  decided); the next file starts a new worker. A panic inside a worker is caught there and
+  answered like the in-process stage does.
+- **Options**: `--isolate` makes a missing sandbox an error (exit 3), `--no-isolate` runs
+  the stage in-process, `--no-heuristics` skips it. The report is byte-identical in all
+  three modes that run the stage. Reasons: docs/SECURITY-REVIEW.md SR-04 and section 3.
+
 ## 15. Cross-cutting concerns
 
 - **Performance**: rayon over files; memory-mapped reads with size caps; facts computed
@@ -702,3 +733,5 @@ Results attach to the matching findings as `Dynamic` evidence.
 | D9 | Capstone only in `rollover-heur` | accepted (M5) | keeps the C dependency out of every other crate: `rollover-analysis` defines the `Heuristics` trait and the CLI passes the engine; `tools/check-deps.py` enforces it; `--no-heuristics` runs without it |
 | D10 | License MIT OR Apache-2.0 | accepted | Rust ecosystem convention; permissive |
 | D11 | Rust edition 2024, MSRV pinned in `Cargo.toml` | proposed | |
+| D12 | Heuristic stage in sandboxed worker processes by default | accepted (M6) | Capstone 5.0.6 has a reachable memory-safety advisory (CVE-2025-68114, SECURITY-REVIEW SR-04) and no fixed `capstone-sys` exists; workers cost about 0.13 s per run and give identical reports (section 14.2); `--no-isolate` keeps the in-process path |
+| D13 | Release binaries: static musl builds with pinned Bootlin toolchains, reproducible | accepted (M6) | one binary per architecture without run-time dependencies for static analysis; `tools/release.py` and docs/RELEASING.md |

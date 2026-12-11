@@ -1,0 +1,103 @@
+# Releasing Rollover
+
+The release is built by one script, `tools/release.py`, from a tagged commit of `main`.
+It produces statically linked (musl) `rollover` binaries for x86-64 and AArch64 Linux,
+archives, SHA-256 checksums and a provenance record. Nothing is published automatically:
+the steps that publish (tag, GitHub release, crates.io) are manual and listed below.
+
+## 1. Build host
+
+An x86-64 Linux host (the script refuses others), tested on Ubuntu 24.04:
+
+```
+sudo apt-get install -y git curl xz-utils binutils gcc=4:13.2.0-7ubuntu1 \
+    gcc-aarch64-linux-gnu=4:13.2.0-7ubuntu1
+rustup toolchain install 1.97.0 --profile minimal
+rustup target add --toolchain 1.97.0 x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+```
+
+What is pinned, and where:
+
+| Input | Pin |
+|---|---|
+| Rust | 1.97.0 (`RUST_VERSION` in `tools/release.py`) |
+| Rust dependencies | `Cargo.lock`, `cargo build --locked` |
+| C compiler and linker for Capstone and the binary | Bootlin `x86-64--musl--stable-2024.05-1` and `aarch64--musl--stable-2024.05-1` (GCC 13.3, musl 1.2.5), SHA-256 in `tools/release.py`, equal to the `.sha256` files Bootlin publishes |
+| Clock shim of `confirm` (a glibc shared object preloaded into the host's qemu-user) | Ubuntu 24.04 `gcc` / `gcc-aarch64-linux-gnu` 4:13.2.0-7ubuntu1 (glibc 2.39 headers); the shim needs glibc >= 2.34 on the machine that runs `confirm` |
+| Timestamps | `SOURCE_DATE_EPOCH` = commit time; archive entries with fixed owner, mode, order and time; gzip header time 0 |
+| Paths | `--remap-path-prefix` and `-ffile-prefix-map` for the checkout, `$CARGO_HOME` and the toolchain |
+
+## 2. Checklist
+
+1. **Main is green.** GitHub Actions or, while Actions cannot run, every job of
+   `.github/workflows/ci.yml` run locally with the results in `docs/STATUS.md` (fmt,
+   clippy, test, msrv, deny, audit, corpus, unpack, confirm, heuristics, kb-reproducible,
+   perf, fuzz).
+2. **Fuzzing.** Each target of `fuzz/` has run for one hour without a crash on the
+   release commit's parsers (`docs/SECURITY-REVIEW.md` section 4 records the last runs).
+3. **Advisories.** `cargo deny --locked check advisories bans licenses sources` and
+   `cargo audit --deny warnings` pass. Check Capstone's own advisories
+   (https://github.com/capstone-engine/capstone/security/advisories) against the version
+   bundled by `capstone-sys` (`CS_VERSION_*` in its `capstone.h`); see SECURITY-REVIEW
+   SR-04.
+4. **Version.** `version` in `[workspace.package]` of `Cargo.toml`, `Cargo.lock`
+   (`cargo update --workspace`), the `.TH` line of `docs/rollover.1`, `CHANGELOG.md`
+   (date the section), `README.md` status. `cargo run -p rollover-cli -- --version`
+   prints it.
+5. **Knowledge base.** `python3 tools/kbgen.py -o /tmp/t.toml && diff data/time-symbols.toml /tmp/t.toml`
+   and the same for `tools/sysgen.py`; `rollover kb verify`.
+6. **Build and verify**, from a clean checkout of the commit to be tagged:
+
+   ```
+   python3 tools/release.py --verify
+   ```
+
+   It builds both targets twice from scratch (`target/release-build` and
+   `target/release-build-verify`) and stops if the two builds differ, then writes
+   `dist/`. Run it on a second machine (or in a fresh container) and compare
+   `dist/SHA256SUMS`: equal files mean the binaries are reproducible across machines.
+7. **Smoke test** the x86-64 binary: `dist/rollover-<v>-x86_64-unknown-linux-musl
+   --version`, a scan of a root file system with and without `--isolate`, and
+   `confirm --probe epoch` on a corpus root (in its sandbox, as always). Check the
+   AArch64 binary on an AArch64 machine (do not run it under qemu-user outside the
+   sandbox).
+8. **Tag and publish** (owner only):
+
+   ```
+   git tag -a v<v> -m "Rollover <v>" && git push origin v<v>
+   gh release create v<v> dist/* --title "Rollover <v>" --notes-file <notes>
+   ```
+
+   The notes are the version's `CHANGELOG.md` section plus the content of
+   `dist/SHA256SUMS`. Attach `provenance.json`.
+9. **crates.io** (optional, owner decision; PLAN.md "Open decisions"): the crates have
+   `publish = false`. Publishing needs `publish = true`, crate metadata (description,
+   keywords, readme) and publishing the workspace crates in dependency order.
+
+## 3. What the provenance record says
+
+`dist/provenance.json` lists the commit, whether the checkout was modified (a release
+must say `false`), `SOURCE_DATE_EPOCH`, the SHA-256 of `Cargo.lock`, the `rustc` and
+`cargo` versions, and per target the Bootlin toolchain (URL and SHA-256), the compiler of
+the clock shim, the exact `cargo` command, `RUSTFLAGS` and `CFLAGS`, the SHA-256 of the
+binary and the archive, and whether the double build was compared. It is a plain record,
+not a signed attestation; signing (for example Sigstore or `gh attestation`) is future
+work.
+
+## 4. Release contents
+
+```
+rollover-<v>-x86_64-unknown-linux-musl.tar.gz    static-pie, x86-64
+rollover-<v>-aarch64-unknown-linux-musl.tar.gz   static, AArch64
+    rollover-<v>-<target>/rollover               the binary
+    rollover-<v>-<target>/rollover.1             manual page
+    rollover-<v>-<target>/README.md, CHANGELOG.md, docs/USER-GUIDE.md
+    rollover-<v>-<target>/LICENSE-MIT, LICENSE-APACHE
+rollover-<v>-<target>                            the bare binaries
+SHA256SUMS
+provenance.json
+```
+
+The binaries embed the knowledge base and need nothing at run time for static analysis;
+firmware images need bubblewrap, `prlimit` and unblob, `confirm` needs bubblewrap and
+qemu-user (USER-GUIDE.md section 1).
