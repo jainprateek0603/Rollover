@@ -13,20 +13,17 @@ needing source code:
 | GPS week number (10-bit) rolls over | 2038-11-21 00:00:00 GPS time |
 | Unsigned 32-bit seconds overflow | 2106-02-07 06:28:15 |
 
-> **Status: v0.5 (milestone M5, heuristics).** Scans a firmware image (unpacked
-> with unblob in a bubblewrap sandbox), a root file system directory or a single ELF
-> file: C library and ABI detection, per-object time ABI, the dynamic linking graph with
-> mixed-ABI findings, kernel, file systems, time-zone data and known-bad component
-> versions; JSON, HTML, text and SARIF output, suppressions, and a diff of two reports.
-> `rollover confirm` runs the image's own tools under QEMU user mode in a sandbox with a
-> shifted wall clock (epoch, clock, file-time, NTP-era and binary probes) and feeds the
-> results back into a scan. A heuristic stage (Capstone, only in `rollover-heur`) reads
-> static binaries (syscall-number scan, C library markers, symbol-level calls), decides
-> uClibc-ng's `UCLIBC_USE_TIME64` state, flags 32-bit truncations of `time()` in 64-bit
-> code, NTP clients without era handling and GPS time consumers, and uses DWARF to judge
-> mixed-ABI library edges (`--no-heuristics` turns it off). Next: hardening and release
-> (v1.0), see [docs/PLAN.md](docs/PLAN.md).
-> Progress: [docs/STATUS.md](docs/STATUS.md).
+> **Status: 1.0.0-rc.1, release candidate for v1.0 (milestone M6).** Every planned
+> feature is built: scans of firmware images (unpacked with unblob in a bubblewrap
+> sandbox), root file systems and single ELF files; C library and ABI detection,
+> per-object time ABI, the dynamic linking graph with mixed-ABI findings, kernel, file
+> systems, time-zone data and known-bad components; heuristics for static binaries, run
+> in sandboxed worker processes; dynamic confirmation under QEMU with a shifted clock;
+> JSON, HTML, text and SARIF reports, suppressions and report diffs. It is a release
+> candidate rather than 1.0.0 because the security review was done by the project, not
+> externally, the bundled Capstone has an advisory that is contained but not fixed, and
+> real OpenWrt images could not be tested
+> ([docs/STATUS.md](docs/STATUS.md) lists what is verified and what is not).
 
 ## Why
 
@@ -69,160 +66,182 @@ only; and BusyBox `ntpd` before 1.37.0, gpsd 3.20-3.22 and mke2fs before 1.46.4.
 There is deliberately **no "safe" label**: the clean result is "no issue found", always
 listed with what could not be checked.
 
-Example (output of v0.2 on a small armhf root file system built from the test corpus; `sensord` is a
-time64 program that uses a time32 library through `DT_RUNPATH $ORIGIN`):
+Example: a firmware image in the OpenWrt layout (uImage kernel, SquashFS root, ext4
+data partition), built by `corpus/firmware.py` from the test corpus with the musl 1.1.24
+toolchain - synthetic, but scanned end to end as an image:
 
 ```
-$ rollover scan demo
-Rollover 0.2.0 report for demo
-Knowledge base 2026.12.1 (8ba02fa9cc5b)
+$ rollover scan openwrt-like-21.02.bin
+Rollover 1.0.0-rc.1 report for openwrt-like-21.02.bin
+Knowledge base 2026.12.3 (b6e0491b7ff4)
 
 System
-  C library: glibc 2.39 at lib/libc.so.6 (time64: yes; bound by 7 objects)
-  Distribution: debian 12
+  C library: musl (version unknown) at lib/libc.so (time64: no; bound by 13 objects)
+  Distribution: openwrt 21.02.7
+  Kernel: 5.4.238 (32-bit, from image_extract/64-357.lzma_extract/lzma.uncompressed)
+  Root file system: image_extract/65536-712704.squashfs_v4_le_extract
+  Image: 4915200 bytes, sha256 101384691dbcf9f8; unblob 26.11.26: complete (unblob exited with status 0); 19 chunks, 1 unknown stretches (64 bytes), 0 problems
+  Root candidate: image_extract/65536-712704.squashfs_v4_le_extract (has bin, sbin, lib, usr, etc; loader lib/ld-musl-armhf.so.1; 36 entries), analysed
+  Kernel image: 5.4.238 in image_extract/64-357.lzma_extract/lzma.uncompressed (32-bit from compiler triplet arm-openwrt-linux-muslgnueabi-gcc)
+  File system: squashfs in image at offset 65536 (squashfs 4.0 (little-endian): unsigned 32-bit timestamps; from superblock)
+  File system: ext4 in image at offset 720896 (ext4: 128-byte inodes, 4096-byte blocks, revision 1, minimum extra inode size 0; from superblock)
+  Component: busybox 1.33.2 at bin/busybox (with ntpd)
+  Component: e2fsprogs 1.45.6 at usr/sbin/mke2fs
+  Component: gpsd 3.22 at usr/sbin/gpsd
+  Time zones: 2 TZif files under usr/share/zoneinfo (version 1: 2)
 
-Objects: 8 ELF objects (8 files): 3 at risk, 1 to review, 3 no issue found, 1 not analysable
-Time ABI: time32 3, time64 2, none-observed 2, unknown 1
+Objects: 14 ELF objects (14 files): 7 at risk, 2 to review, 4 no issue found, 1 not analysable
+Time ABI: time32 9, none-observed 4, unknown 1
 
 System findings
+  RO-LIB-001 C library has no time64 entry points (high/high)
+  RO-KRN-002 32-bit kernel 5.1-5.5 (medium/medium)
   RO-BASE-001 Distribution baseline implies 32-bit time_t (info/low)
+  RO-FS-003 File system limited to 2106/2107 (info/high)
+  RO-FS-001 ext2/3/4 with 128-byte inodes (medium/high)
+  RO-TZ-001 TZif version 1 only (medium/high)
+  RO-META-001 Not Linux ELF userland (info/-)
 
 At risk
-  opt/sensor/libmix.so  [time32, arm]
-      RO-ABI-001 32-bit time_t object reads or sets the wall clock (high/high): clock_gettime
-  usr/bin/logger  [time32, arm]
+  bin/busybox  [time32, arm]
+      RO-ABI-001 32-bit time_t object reads or sets the wall clock (high/high): gettimeofday, time
+      RO-NTP-001 BusyBox ntpd before 1.37.0 (high/high)
+  usr/bin/convert  [time32, arm]
       RO-ABI-003 32-bit time_t object converts calendar time (medium/high): localtime, mktime
-  usr/bin/ntpclient  [time32, arm]
+  usr/bin/deadline  [time32, arm]
+      RO-ABI-001 32-bit time_t object reads or sets the wall clock (high/high): clock_gettime, pthread_cond_timedwait, sem_timedwait
+  usr/bin/filetime  [time32, arm]
+      RO-ABI-004 32-bit time_t object uses file times (medium/high): stat, utimensat
+  usr/bin/wallclock  [time32, arm]
       RO-ABI-001 32-bit time_t object reads or sets the wall clock (high/high): clock_gettime, gettimeofday, time
+  usr/sbin/gpsd  [time32, arm]
+      RO-ABI-001 32-bit time_t object reads or sets the wall clock (high/high): clock_gettime
+      RO-GPS-002 gpsd 3.20-3.22 (medium/medium)
+      RO-GPS-001 GPS time consumer (info/medium)
+  usr/sbin/mke2fs  [time32, arm]
+      RO-ABI-001 32-bit time_t object reads or sets the wall clock (high/high): time
+      RO-FS-004 Old mke2fs (low/medium)
 
 Review
-  opt/sensor/sensord  [time64, arm]
-      RO-LIB-002 Mixed-ABI library edge (medium/low): -> opt/sensor/libmix.so
-      RO-LIB-003 Inherited exposure from a library (low/low): -> opt/sensor/libmix.so
+  usr/bin/dlsym  [time32, arm]
+      RO-ABI-006 Object compiled with 32-bit time_t, no time calls seen (info/high): dlsym
+      RO-ABI-010 Time function looked up by name at run time (medium/low): dlsym, "clock_gettime"
+  usr/bin/interval  [time32, arm]
+      RO-ABI-005 32-bit time_t object uses relative timeouts or usage data only (low/high): nanosleep, select
 
-Not analysable: 1 (static-no-imports 1)
+Not analysable: 1 (unknown-libc 1)
 Blind spots (RO-META-002): dlopen()/LD_PRELOAD, custom 32-bit time storage, far-future arithmetic, protocol fields.
 Highest risk: high
 ```
 
-## Usage
-
-Build with Rust 1.85 or later: `cargo build --release` gives `target/release/rollover`.
+The same layout built with musl 1.2.5 (the upgrade), compared:
 
 ```
-rollover scan <PATH> [--format text|json|html|sarif]... [-o DIR] [--fail-on high|medium|low|never]
-                     [--rootfs DIR] [--work-dir DIR] [--jobs N] [--max-file-size SIZE]
-                     [--kb DIR] [--config FILE] [--reproducible] [--evidence CONFIRM.json]...
-rollover unpack <IMAGE> -o <DIR> [--format text|json] [--config FILE]
-rollover diff <OLD.json> <NEW.json> [--format text|json]
-rollover confirm <ROOTFS> --probe <epoch|clock|filetime|ntp|bin:PATH>... [--at TIME]
-                 [--qemu-dir DIR] [--timeout SECONDS] [--format text|json] [-o FILE] [--config FILE]
-rollover explain <RULE-ID>
-rollover rules [--format text|markdown|json]
-rollover schema
-rollover kb (list | show <KEY> | verify) [--kb DIR]
+$ rollover diff old.json new.json
+Rollover diff: openwrt-like-21.02.bin -> openwrt-like-22.03.bin
+C library: musl ? (no time64, 13 objects) -> musl ? (time64, 13 objects)
+Distribution: openwrt 21.02.7 -> openwrt 22.03.5
+Kernel: 5.4.238 -> 5.10.176
+Components: busybox 1.33.2, e2fsprogs 1.45.6, gpsd 3.22 -> busybox 1.35.0, e2fsprogs 1.46.5, gpsd 3.23.1
+Objects: 14 -> 14 (0 added, 0 removed, 8 changed time ABI)
+Time ABI: none-observed 4 -> 4, time32 9 -> 1, time64 0 -> 8, unknown 1 -> 1
+Status: at-risk 7 -> 1, no-issue-found 4 -> 11, not-analysable 1 -> 1, review 2 -> 1
+Highest risk: high (unchanged)
+Findings: 0 added, 15 removed
+...
 ```
 
-`PATH` is a root file system directory, one ELF file, or a firmware image (any other
-file). Without `-o` the report goes to standard output (text by default); with `-o DIR`
-each `--format` is written to `DIR/report.txt`, `DIR/report.json`, `DIR/report.html` or
-`DIR/report.sarif` (SARIF 2.1.0 for code-scanning dashboards). The JSON report
-(`rollover.report/1`, schema in [schema/report.schema.json](schema/report.schema.json),
-also printed by `rollover schema`) is the canonical output; the HTML report is one
-self-contained file without JavaScript. With `--reproducible` two runs on the same input
-give byte-identical reports. Exit status: 0 no unsuppressed finding at or above
-`--fail-on` (default `high`), 1 such findings exist, 2 usage or configuration error,
-3 the analysis could not run. Static analysis never executes anything from the input.
+## Install
 
-Firmware images need [bubblewrap](https://github.com/containers/bubblewrap) (user
-namespaces enabled), `prlimit` (util-linux) and [unblob](https://unblob.org) with its
-extractors (`unblob --show-external-dependencies`). unblob runs without network, with a
-minimal read-only view of the host, as uid 65534, inside a writable work directory with
-size, entry-count and time limits; Rollover refuses to unpack when the sandbox cannot be
-created. The largest root file system found is analysed; `--rootfs DIR` picks another
-(relative to the extraction directory, or to `PATH` for a directory input). The
-extraction goes to a private temporary directory that is removed afterwards, or to
-`--work-dir DIR`, which is kept. `rollover unpack` only unpacks and lists what it found.
-`rollover diff` compares two JSON reports, for example a firmware and its upgrade: C
-library, kernel and components, objects by time ABI, findings added and removed, and
-the objects whose time ABI changed.
+**Release binaries** (from the GitHub release, once published): statically linked for
+x86-64 and AArch64 Linux, with `SHA256SUMS` and `provenance.json`; the builds are
+reproducible ([docs/RELEASING.md](docs/RELEASING.md)).
 
-`rollover confirm ROOTFS --probe ...` executes programs of the root file system, so it
-only runs inside the execution sandbox: bubblewrap as above plus a seccomp deny-list
-(tracing, mounting, namespaces, module and kexec loading, BPF, `io_uring`, setting the
-host clock with `settimeofday`, `clock_settime`, `adjtimex` or `clock_adjtime`, ...), uid 65534 also outside the sandbox when Rollover runs as root, a
-throwaway copy of the root, no network except loopback, per-process limits and a
-wall-clock limit per run (20 s). It refuses to run when that sandbox cannot be created.
-Each probe runs the root's own tools (`date`, `touch`, `stat`, `ntpd`, found in `/bin`,
-`/sbin`, `/usr/bin`, `/usr/sbin`, BusyBox applets included) under the host's
-dynamically linked `qemu-<arch>` (package `qemu-user`; `qemu-user-static` cannot load
-the clock shim), with a preloaded shim that gives the guest a virtual wall clock:
-`epoch` formats 2^31 seconds, `clock` reads the clock at `--at` (default
-2038-01-19T03:14:30Z), `filetime` stores and reads back a file time after 2038, `ntp`
-lets `ntpd -n -q -p 127.0.0.1:PORT` synchronise against a fake server in NTP era 1
-(2036), `bin:PATH` compares `PATH --version` at 2037 and 2039. Every probe first makes
-a control run before the rollover; a probe whose control run fails is `inconclusive`.
-Exit status 1 when a probe fails, 3 when the sandbox or the clock shim is unavailable.
-`rollover scan --evidence FILE` merges a `--format json` result into a scan: failed
-probes become RO-DYN findings, passed probes add evidence to the matching findings
-without removing them. Building Rollover needs a C compiler for the shim. Details and
-measured coverage: [docs/SPIKE-QEMU-TIME.md](docs/SPIKE-QEMU-TIME.md).
+```
+sha256sum -c SHA256SUMS --ignore-missing
+tar xzf rollover-<version>-x86_64-unknown-linux-musl.tar.gz
+sudo install -m 755 rollover-<version>-x86_64-unknown-linux-musl/rollover /usr/local/bin/
+```
 
-`--config FILE` reads limits, report options, `[unpack]` limits and tools, and
-suppressions from a TOML file (see
-[rollover.toml.example](rollover.toml.example)); command-line options win over it.
-A suppression names a rule, optionally a path glob, and a mandatory reason; suppressed
-findings stay in the reports, marked with the reason, and no longer count towards object
-status, summary or exit status. The configuration is never read from the scanned tree.
+**From source**: Rust 1.85 or later and a C compiler (Capstone and the clock shim):
+`cargo build --release --locked` gives `target/release/rollover`.
 
-`rollover rules` lists every rule; [docs/rule-reference.md](docs/rule-reference.md) is its
-Markdown output.
+Static analysis of directories and ELF files needs nothing else. Firmware images need
+[bubblewrap](https://github.com/containers/bubblewrap) (unprivileged user namespaces),
+`prlimit` (util-linux) and [unblob](https://unblob.org) with its extractors;
+`rollover confirm` needs bubblewrap and a dynamically linked `qemu-user` on an x86-64 or
+AArch64 host. Details: [docs/USER-GUIDE.md](docs/USER-GUIDE.md) section 1.
 
-## What it cannot see
+## Quick start
+
+```
+rollover scan rootfs/                                   # text report
+rollover scan firmware.bin --isolate --format json --format html -o out/
+rollover scan rootfs/ --format sarif -o out/ --fail-on medium --reproducible   # CI
+rollover explain RO-ABI-001                             # a rule and its fix
+rollover confirm rootfs/ --probe epoch --probe clock --format json -o ev.json
+rollover scan rootfs/ --evidence ev.json                # merge dynamic evidence
+rollover diff old.json new.json                         # firmware vs upgrade
+```
+
+Exit status: 0 nothing at or above `--fail-on` (default `high`), 1 such findings, 2 usage
+or configuration error, 3 the analysis could not run. Every command and option:
+`man ./docs/rollover.1`; how to read the results: [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
+
+## Safety
+
+Firmware is treated as hostile. Static analysis never executes anything from the input;
+the parsers are Rust without unsafe code, bounded and fuzzed; symbolic links never leave
+the root. The only C code that reads input (the Capstone disassembler) runs in worker
+processes inside the bubblewrap sandbox. unblob runs in the sandbox (no network,
+read-only host view, uid 65534, system-call deny-list, limits). `rollover confirm`, the
+only command that executes firmware code, runs it under QEMU in a stricter sandbox that,
+among others, forbids setting the host clock, and refuses to run without it. Everything
+is local and offline. Details: [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md),
+[docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md).
+
+## Limitations
 
 - Time stored in the program's own 32-bit fields, file formats or network protocols.
 - Code reached only through `dlopen` or `LD_PRELOAD`, and environment-dependent library
   search (`LD_LIBRARY_PATH`, `$PLATFORM`, relative search paths).
-- Whether an interface between a time32 and a time64 object passes time types at all,
-  unless the library has DWARF debug information (RO-LIB-002 has low confidence
-  otherwise).
-- Many static binaries: the heuristics decide only where the evidence is clear (on the
-  corpus about half of the static probes stay unknown, for example every stripped
-  static glibc >= 2.31 binary, which contains both time code paths; see
-  [docs/STATUS.md](docs/STATUS.md) for the measured rates).
-- The `UCLIBC_USE_TIME64` state of uClibc-ng builds whose `difftime` and system calls
-  do not show it (reported as unknown; the `epoch` probe of `confirm` answers it for
-  the root's `date`).
-- RTOS and bare-metal firmware, and GPS receiver firmware on separate chips.
-- Encrypted or vendor-specific images unblob cannot unpack (reported as unknown chunks
-  and extraction problems), and file-system images stored as files inside a root.
-- Whether an imported function is actually called.
-
-## Roadmap
-
-| Version | Adds |
-|---|---|
-| v0.1 | root file system / ELF scan, C library and ABI detection, per-object time ABI, JSON and text output |
-| v0.2 | linking graph and mixed-ABI findings, HTML report, suppressions |
-| v0.3 | firmware images (sandboxed unblob), kernel, file systems, time-zone data, known-bad components |
-| v0.4 | sandboxed confirmation under QEMU with a shifted clock, NTP era probe (done) |
-| v0.5 | static-binary heuristics, uClibc-ng state, truncation, NTP and GPS analysis, DWARF assist (done) |
-| v1.0 | hardening and release |
+- Whether an imported function is actually called, and whether a time32/time64 library
+  interface passes time types (unless the library has DWARF; RO-LIB-002 has low
+  confidence otherwise).
+- Many static binaries: on the test corpus about half stay `unknown` (for example every
+  stripped static glibc >= 2.31 binary, which contains both time code paths); when the
+  heuristics do decide "likely time32" they were right 50 times out of 50.
+- The `UCLIBC_USE_TIME64` state of uClibc-ng builds whose `difftime` and system calls do
+  not show it (the `epoch` probe of `confirm` answers it for the root's `date`).
+- NTP clients other than BusyBox `ntpd`, chrony, OpenNTPD, systemd-timesyncd, NTPsec,
+  lwIP SNTP and ntpdate/sntp (era handling read from source; ntpclient not examined).
+- `confirm`: absolute waits and kernel timestamps are not shifted by the clock shim;
+  probes use BusyBox/coreutils `date`, `touch`, `stat` and `ntpd` syntax.
+- RTOS and bare-metal firmware, GPS receiver firmware on separate chips, encrypted or
+  vendor-specific images unblob cannot unpack, file-system images stored as files
+  inside a root.
+- Tested on synthetic firmware and real Ubuntu armhf packages; real vendor images
+  (OpenWrt, Buildroot, Yocto) have not been run in this project's environment.
 
 ## Documentation
 
 | Document | Content |
 |---|---|
+| [docs/USER-GUIDE.md](docs/USER-GUIDE.md) | installation, inputs, reading reports, heuristics, confirmation, CI use, troubleshooting |
+| [docs/rollover.1](docs/rollover.1) | manual page (`man ./docs/rollover.1`) |
+| [docs/rule-reference.md](docs/rule-reference.md) | every rule, generated from the rule metadata |
+| [docs/RULES.md](docs/RULES.md) | rule catalogue with design notes |
 | [docs/RESEARCH.md](docs/RESEARCH.md) | verified facts and sources |
-| [docs/IDEA-REVIEW.md](docs/IDEA-REVIEW.md) | flaws found in the original idea and how the design answers them |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | requirements, components, data model, classification logic, decisions |
-| [docs/RULES.md](docs/RULES.md) | rule catalogue |
-| [docs/rule-reference.md](docs/rule-reference.md) | rule reference generated from the rule metadata |
 | [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) | hostile-input and sandbox design |
+| [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md) | v1.0 review of parsers and sandboxes, findings, fuzzing |
 | [docs/SPIKE-QEMU-TIME.md](docs/SPIKE-QEMU-TIME.md) | which guest time paths of qemu-user the clock shim covers (measured) |
+| [docs/RELEASING.md](docs/RELEASING.md) | reproducible release builds, checksums, provenance, release checklist |
 | [docs/PLAN.md](docs/PLAN.md) | milestones, acceptance criteria, validation corpus, risks |
-| [data/](data/) | knowledge base: ABI table, generated glibc/musl symbol maps, version timeline |
-| [corpus/README.md](corpus/README.md) | Tier 1 test corpus: toolchains, probes, expected labels, evaluation |
+| [docs/STATUS.md](docs/STATUS.md) | project state, measured results, known limitations, future work |
+| [docs/IDEA-REVIEW.md](docs/IDEA-REVIEW.md) | flaws found in the original idea and how the design answers them |
+| [data/](data/) | knowledge base: ABI table, generated glibc/musl symbol maps, system calls, version timeline |
+| [corpus/README.md](corpus/README.md) | test corpus: toolchains, probes, expected labels, evaluation |
 | [CHANGELOG.md](CHANGELOG.md) | changes per release |
 
 ## Responsible use

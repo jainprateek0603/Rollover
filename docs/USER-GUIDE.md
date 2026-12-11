@@ -72,11 +72,71 @@ analysed once. Files larger than `--max-file-size` (default 256 MiB) are listed 
 
 ## 4. Reading a report
 
-Example (v1.0.0 on a small root file system built from the test corpus, armhf glibc 2.39
-toolchain; the exact objects are listed in `corpus/README.md`):
+Example: an image in the OpenWrt layout built by `corpus/firmware.py` from the test
+corpus (musl 1.1.24, ARMv7), scanned by 1.0.0-rc.1:
 
 ```
-EXAMPLE-OUTPUT-PLACEHOLDER
+$ rollover scan openwrt-like-21.02.bin
+Rollover 1.0.0-rc.1 report for openwrt-like-21.02.bin
+Knowledge base 2026.12.3 (b6e0491b7ff4)
+
+System
+  C library: musl (version unknown) at lib/libc.so (time64: no; bound by 13 objects)
+  Distribution: openwrt 21.02.7
+  Kernel: 5.4.238 (32-bit, from image_extract/64-357.lzma_extract/lzma.uncompressed)
+  Root file system: image_extract/65536-712704.squashfs_v4_le_extract
+  Image: 4915200 bytes, sha256 101384691dbcf9f8; unblob 26.11.26: complete (unblob exited with status 0); 19 chunks, 1 unknown stretches (64 bytes), 0 problems
+  Root candidate: image_extract/65536-712704.squashfs_v4_le_extract (has bin, sbin, lib, usr, etc; loader lib/ld-musl-armhf.so.1; 36 entries), analysed
+  Kernel image: 5.4.238 in image_extract/64-357.lzma_extract/lzma.uncompressed (32-bit from compiler triplet arm-openwrt-linux-muslgnueabi-gcc)
+  File system: squashfs in image at offset 65536 (squashfs 4.0 (little-endian): unsigned 32-bit timestamps; from superblock)
+  File system: ext4 in image at offset 720896 (ext4: 128-byte inodes, 4096-byte blocks, revision 1, minimum extra inode size 0; from superblock)
+  Component: busybox 1.33.2 at bin/busybox (with ntpd)
+  Component: e2fsprogs 1.45.6 at usr/sbin/mke2fs
+  Component: gpsd 3.22 at usr/sbin/gpsd
+  Time zones: 2 TZif files under usr/share/zoneinfo (version 1: 2)
+
+Objects: 14 ELF objects (14 files): 7 at risk, 2 to review, 4 no issue found, 1 not analysable
+Time ABI: time32 9, none-observed 4, unknown 1
+
+System findings
+  RO-LIB-001 C library has no time64 entry points (high/high)
+  RO-KRN-002 32-bit kernel 5.1-5.5 (medium/medium)
+  RO-BASE-001 Distribution baseline implies 32-bit time_t (info/low)
+  RO-FS-003 File system limited to 2106/2107 (info/high)
+  RO-FS-001 ext2/3/4 with 128-byte inodes (medium/high)
+  RO-TZ-001 TZif version 1 only (medium/high)
+  RO-META-001 Not Linux ELF userland (info/-)
+
+At risk
+  bin/busybox  [time32, arm]
+      RO-ABI-001 32-bit time_t object reads or sets the wall clock (high/high): gettimeofday, time
+      RO-NTP-001 BusyBox ntpd before 1.37.0 (high/high)
+  usr/bin/convert  [time32, arm]
+      RO-ABI-003 32-bit time_t object converts calendar time (medium/high): localtime, mktime
+  usr/bin/deadline  [time32, arm]
+      RO-ABI-001 32-bit time_t object reads or sets the wall clock (high/high): clock_gettime, pthread_cond_timedwait, sem_timedwait
+  usr/bin/filetime  [time32, arm]
+      RO-ABI-004 32-bit time_t object uses file times (medium/high): stat, utimensat
+  usr/bin/wallclock  [time32, arm]
+      RO-ABI-001 32-bit time_t object reads or sets the wall clock (high/high): clock_gettime, gettimeofday, time
+  usr/sbin/gpsd  [time32, arm]
+      RO-ABI-001 32-bit time_t object reads or sets the wall clock (high/high): clock_gettime
+      RO-GPS-002 gpsd 3.20-3.22 (medium/medium)
+      RO-GPS-001 GPS time consumer (info/medium)
+  usr/sbin/mke2fs  [time32, arm]
+      RO-ABI-001 32-bit time_t object reads or sets the wall clock (high/high): time
+      RO-FS-004 Old mke2fs (low/medium)
+
+Review
+  usr/bin/dlsym  [time32, arm]
+      RO-ABI-006 Object compiled with 32-bit time_t, no time calls seen (info/high): dlsym
+      RO-ABI-010 Time function looked up by name at run time (medium/low): dlsym, "clock_gettime"
+  usr/bin/interval  [time32, arm]
+      RO-ABI-005 32-bit time_t object uses relative timeouts or usage data only (low/high): nanosleep, select
+
+Not analysable: 1 (unknown-libc 1)
+Blind spots (RO-META-002): dlopen()/LD_PRELOAD, custom 32-bit time storage, far-future arithmetic, protocol fields.
+Highest risk: high
 ```
 
 **Object status.**
