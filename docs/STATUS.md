@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-11, end of milestone **M6 - Release (v1.0)** (branch `m6-release`).
+Last updated: 2026-12-12, release of **1.0.0-rc.1** (milestone M6 - Release (v1.0)).
 Version **1.0.0-rc.1**: every milestone M0-M6 is built; the version is a release
 candidate, not 1.0.0, for the reasons in "Version decision" below.
 
@@ -136,10 +136,11 @@ M1. Details: SECURITY-REVIEW.md section 4.
 ## Local CI results
 
 GitHub Actions cannot start jobs (account billing; not retried). Every job of
-`.github/workflows/ci.yml` was run locally on 2026-12-11 in an Ubuntu 24.04 container
-running as root, 4 CPUs, Rust 1.97.0 stable, 1.85 and nightly, `RUSTFLAGS=-D warnings`,
-all 18 toolchains built (not only the CI subset). The jobs ran while fuzzers used the
-CPUs (`nice`), except perf.
+`.github/workflows/ci.yml` was run locally again for the release on 2026-12-12, on
+`main` 20527af plus the release-preparation commit, in a fresh Ubuntu 24.04 container
+running as root, 4 CPUs, idle, Rust 1.97.0 stable, 1.85 and nightly,
+`RUSTFLAGS=-D warnings`, all 18 toolchains built (not only the CI subset). The run of
+2026-12-11 (under fuzzing load) gave the same results.
 
 | CI job | Command(s) | Result |
 |---|---|---|
@@ -148,19 +149,18 @@ CPUs (`nice`), except perf.
 | test | `cargo test --workspace --locked`; `cargo run --locked -p rollover-cli -- --version`; `python3 tools/check-deps.py` | pass: 179 tests, 0 failed; `rollover 1.0.0-rc.1`; dependency rules ok (12 crates) |
 | msrv | `cargo +1.85 check --workspace --all-targets --locked` | pass |
 | deny | `cargo deny --locked check advisories bans licenses sources` (0.22.3) | pass (duplicate-version warnings for `syn`, `winnow`) |
-| audit | `cargo audit --deny warnings` (0.23.0, 1,641 advisories) | pass, 92 crates (Capstone's C advisories are outside RustSec: SECURITY-REVIEW SR-04) |
+| audit | `cargo audit --deny warnings` (0.23.0, 1,641 advisories) | pass, 92 crates (Capstone's C advisories are outside RustSec: SECURITY-REVIEW SR-04, SR-04a) |
 | corpus | `gen-expected.py --check`; `fetch-toolchains.py` (all 18); `build.py` (all); `verify.py`; release build; `evaluate.py`; `cargo test -p rollover-elf --test corpus` | pass: 1,900 objects, 0 mismatches; M1/M2 criteria 7/7; corpus test ok |
-| unpack | `ROLLOVER_REQUIRE_SANDBOX=1 ROLLOVER_REQUIRE_UNBLOB=1 cargo test --locked -p rollover-sandbox -p rollover-image -p rollover-unpack -p rollover-cli`; `corpus/firmware.py`; `corpus/evaluate-firmware.py` | pass: 76 tests, none skipped; M3 criteria all met, four bombs inside limits (unblob 26.11.26, now under seccomp) |
+| unpack | `ROLLOVER_REQUIRE_SANDBOX=1 ROLLOVER_REQUIRE_UNBLOB=1 cargo test --locked -p rollover-sandbox -p rollover-image -p rollover-unpack -p rollover-cli`; `corpus/firmware.py`; `corpus/evaluate-firmware.py` | pass: 77 tests, none skipped (first attempt: one test failed with ETXTBSY, a race in the test helper, fixed in the release-preparation commit and passing in 15 repeated runs); M3 criteria met in 3 of 4 runs of `evaluate-firmware.py`: in one run the 20,200-entry SquashFS stopped at the entry limit with 12,846 entries written, above the evaluation's tolerance of twice `max_entries` (10,000); the other runs wrote 5,973-8,706. See "Known limitations" (watchdog) |
 | confirm | shim with `-Wall -Wextra -Werror`; `ROLLOVER_REQUIRE_SANDBOX=1 cargo test --locked -p rollover-sandbox -p rollover-emu -p rollover-cli`; `fetch-busybox.py`; `evaluate-dynamic.py`; `spike/run.py` | pass: 60 tests; 92 probe results, 0 mismatches, evidence merge ok; spike 48 runs |
-| heuristics | `corpus/heur/build.py`; `fetch-timeclients.py`; `cargo test -p rollover-heur -p rollover-elf -p rollover-analysis`; release build; `corpus/evaluate-heuristics.py` (all toolchains) | pass: sections A-E and G as in M5 (time32 precision 1.00, unknown rate 0.504), now through sandboxed workers |
+| heuristics | `corpus/heur/build.py`; `fetch-timeclients.py`; `cargo test -p rollover-heur -p rollover-elf -p rollover-analysis`; release build; `corpus/evaluate-heuristics.py` (all toolchains) | pass: 59 tests; sections A-G as in M5 (time32 precision 1.00, unknown rate 0.504), through sandboxed workers |
 | kb-reproducible | `tools/kbgen.py -o OUT` + diff; `tools/sysgen.py -o OUT` + diff | pass (both identical) |
-| perf | `synth-tree`; `rollover scan TREE --jobs 4 --format json --fail-on never` | pass: 3,430-3,520 ms (limit 10,000) with the default sandboxed workers |
-| fuzz | `cargo +nightly fuzz run -O T -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10` for all 8 targets | pass, no crash: elf_facts 1.46 M runs, dynamic_segment 3.03 M, saferoot_resolver 2.02 M, loader_config 0.74 M, image_facts 1.75 M, confirm_logs 1.77 M, heur_scan 0.46 M (unseeded), dwarf_summary 4.24 M; plus the one-hour runs above |
-| (release, not a CI job) | `python3 tools/release.py --verify` | pass on commit 735578e (code identical to the PR head; later commits change only this file): each target built twice from scratch, identical; x86-64 binary `a0b3e68d...1276b3`, AArch64 `b3c0eb82...d861cb`; the x86-64 release binary gave the same `corpus/out` report with `--isolate` and ran `confirm --probe epoch --probe clock` (embedded shim loaded by the host qemu-arm). Not yet compared across two machines |
+| perf | `synth-tree`; `rollover scan TREE --jobs 4 --format json --fail-on never` | pass: 2,550-2,696 ms (limit 10,000) with the default sandboxed workers |
+| fuzz | `cargo +nightly fuzz run -O T -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10` for all 8 targets | FUZZRESULT |
+| (release, not a CI job) | `python3 tools/release.py --verify` | pass on commit 735578e on 2026-12-11 (each target built twice from scratch, identical); repeated on the tagged commit for the release |
 
-The host clock (`date -u`) was unchanged after the confirm batch (16:38-16:43 UTC) and
-after every other batch; all guest execution went through `rollover confirm` and its
-sandbox.
+The host clock (`date -u`) was unchanged after every batch; all guest execution went
+through `rollover confirm` or a bubblewrap sandbox without capabilities.
 
 ## Known limitations
 
@@ -180,7 +180,9 @@ sandbox.
   (SPIKE-QEMU-TIME.md); probe tools need BusyBox/coreutils syntax and `ntpd -p
   HOST:PORT`; dynamic evidence can be forged by the firmware (never removes findings);
   needs an x86-64 or AArch64 host and a dynamically linked qemu-user; `RLIMIT_AS` 8 GiB.
-- **Images**: one root per run; the watchdog polls every 100 ms; file-system images
+- **Images**: one root per run; the watchdog polls every 100 ms, so a fast extractor
+  can overshoot the entry and size limits by what it writes in one interval (measured:
+  up to 12,846 entries for `max_entries` 5,000); file-system images
   stored as files inside a root are not opened; component versions come from strings.
 - **Sandboxes**: unpacking as root maps the sandbox user to root outside (SR-06);
   without bubblewrap the heuristic workers are plain processes (SR-07); bubblewrap needs
@@ -206,8 +208,7 @@ sandbox.
 
 ## Next step
 
-The owner reviews PR "M6: release v1.0" and merges it into `main`. Then, when the four
-conditions in "Version decision" are met or explicitly waived: set the version to 1.0.0
-(RELEASING.md step 4), run `python3 tools/release.py --verify` on a clean checkout of the
-tagged commit, and publish as in RELEASING.md step 8 (tag, GitHub release with `dist/*`).
-No tag, release or crates.io publication was made by this session.
+1.0.0-rc.1 is tagged (`v1.0.0-rc.1`) and published as a GitHub pre-release with the
+`dist/` files of `tools/release.py --verify`; nothing was published to crates.io. For
+1.0.0: meet or explicitly waive the four conditions in "Version decision", set the
+version to 1.0.0 (RELEASING.md step 4) and follow RELEASING.md again.
