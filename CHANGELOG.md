@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0-rc.1 (milestone M6, release candidate)
+## 1.0.0-rc.1 - 2026-12-12 (milestone M6, release candidate)
 
 - **Heuristic stage in worker processes by default** (THREAT-MODEL T16, decision D12):
   `rollover __heur-worker` processes started from the same executable, each in the

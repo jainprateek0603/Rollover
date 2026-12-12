@@ -433,11 +433,20 @@ mod tests {
 
     /// A pool of plain workers running a shell script instead of rollover.
     fn pool(tag: &str, script: &str) -> (Isolated, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let p =
             std::env::temp_dir().join(format!("rollover-isolate-{tag}-{}.sh", std::process::id()));
-        std::fs::write(&p, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // The script is written by a child process: a writable descriptor held by this
+        // process would be inherited by workers that other test threads fork at the same
+        // moment, and executing the script would then fail with ETXTBSY.
+        let status = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(r#"printf '#!/bin/sh\n%s\n' "$1" > "$2" && chmod 755 "$2""#)
+            .arg("sh")
+            .arg(script)
+            .arg(&p)
+            .status()
+            .unwrap();
+        assert!(status.success());
         let pool = Isolated {
             exe: p.clone(),
             kb: None,
