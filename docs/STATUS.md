@@ -156,7 +156,7 @@ running as root, 4 CPUs, idle, Rust 1.97.0 stable, 1.85 and nightly,
 | heuristics | `corpus/heur/build.py`; `fetch-timeclients.py`; `cargo test -p rollover-heur -p rollover-elf -p rollover-analysis`; release build; `corpus/evaluate-heuristics.py` (all toolchains) | pass: 59 tests; sections A-G as in M5 (time32 precision 1.00, unknown rate 0.504), through sandboxed workers |
 | kb-reproducible | `tools/kbgen.py -o OUT` + diff; `tools/sysgen.py -o OUT` + diff | pass (both identical) |
 | perf | `synth-tree`; `rollover scan TREE --jobs 4 --format json --fail-on never` | pass: 2,550-2,696 ms (limit 10,000) with the default sandboxed workers |
-| fuzz | `cargo +nightly fuzz run -O T -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10` for all 8 targets | FUZZRESULT |
+| fuzz | `cargo +nightly fuzz run -O T -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10` for all 8 targets | pass, no crash: elf_facts 1.62 M runs, dynamic_segment 2.91 M, saferoot_resolver 2.25 M, loader_config 0.79 M, image_facts 1.17 M, confirm_logs 1.60 M, heur_scan 0.18 M, dwarf_summary 3.32 M (while the repeated test runs used the CPUs); the one-hour runs are in "Fuzzing" above |
 | (release, not a CI job) | `python3 tools/release.py --verify` | pass on commit 735578e on 2026-12-11 (each target built twice from scratch, identical); repeated on the tagged commit for the release |
 
 The host clock (`date -u`) was unchanged after every batch; all guest execution went
