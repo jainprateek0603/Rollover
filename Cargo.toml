@@ -9,21 +9,23 @@ version = "1.0.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/jainprateek0603/rollover"
-publish = false
+repository = "https://github.com/jainprateek0603/Rollover"
+homepage = "https://github.com/jainprateek0603/Rollover"
+readme = "README.md"
+publish = true
 
 [workspace.dependencies]
-rollover-model = { path = "crates/rollover-model" }
-rollover-fs = { path = "crates/rollover-fs" }
-rollover-elf = { path = "crates/rollover-elf" }
-rollover-kb = { path = "crates/rollover-kb" }
-rollover-analysis = { path = "crates/rollover-analysis" }
-rollover-report = { path = "crates/rollover-report" }
-rollover-sandbox = { path = "crates/rollover-sandbox" }
-rollover-image = { path = "crates/rollover-image" }
-rollover-unpack = { path = "crates/rollover-unpack" }
-rollover-emu = { path = "crates/rollover-emu" }
-rollover-heur = { path = "crates/rollover-heur" }
+rollover-model = { path = "crates/rollover-model", version = "=1.0.0" }
+rollover-fs = { path = "crates/rollover-fs", version = "=1.0.0" }
+rollover-elf = { path = "crates/rollover-elf", version = "=1.0.0" }
+rollover-kb = { path = "crates/rollover-kb", version = "=1.0.0" }
+rollover-analysis = { path = "crates/rollover-analysis", version = "=1.0.0" }
+rollover-report = { path = "crates/rollover-report", version = "=1.0.0" }
+rollover-sandbox = { path = "crates/rollover-sandbox", version = "=1.0.0" }
+rollover-image = { path = "crates/rollover-image", version = "=1.0.0" }
+rollover-unpack = { path = "crates/rollover-unpack", version = "=1.0.0" }
+rollover-emu = { path = "crates/rollover-emu", version = "=1.0.0" }
+rollover-heur = { path = "crates/rollover-heur", version = "=1.0.0" }
 askama = { version = "0.14", default-features = false, features = ["derive", "std"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 clap = { version = "4", default-features = false, features = ["std", "help", "usage", "error-context", "derive"] }

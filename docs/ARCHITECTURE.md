@@ -125,7 +125,7 @@ rollover/
     rollover-kb       knowledge-base loading and validation (TOML)
     rollover-analysis system model (libc, distro, kernel, linker, graph) + rule engine + rules
     rollover-report   JSON, HTML (askama), text, SARIF, diff (v0.3)
-    rollover-cli      the `rollover` binary (clap)
+    rollover-cli      package `rollover`: the `rollover` binary (clap)
     rollover-image    kernel banner/config, file-system superblocks, TZif, component
                       versions (v0.3)
     rollover-unpack   unblob adapter, chunk report, root-file-system discovery (v0.3)

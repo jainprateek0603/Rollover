@@ -1,11 +1,15 @@
 [package]
-name = "rollover-cli"
-description = "Command-line interface for Rollover"
+name = "rollover"
+description = "Find 2036/2038 time bombs in firmware you cannot rebuild: scans firmware images, root file systems and ELF binaries for 32-bit time problems"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords = ["y2038", "firmware", "embedded", "security", "binary-analysis"]
+categories = ["command-line-utilities", "embedded", "development-tools"]
 publish.workspace = true
 
 [lints]

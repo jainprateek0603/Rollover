@@ -40,10 +40,11 @@ What is pinned, and where:
    (https://github.com/capstone-engine/capstone/security/advisories) against the version
    bundled by `capstone-sys` (`CS_VERSION_*` in its `capstone.h`); see SECURITY-REVIEW
    SR-04.
-4. **Version.** `version` in `[workspace.package]` of `Cargo.toml`, `Cargo.lock`
+4. **Version.** `version` in `[workspace.package]` of `Cargo.toml`, the exact `=<v>`
+   requirements of the internal crates in `[workspace.dependencies]`, `Cargo.lock`
    (`cargo update --workspace`), the `.TH` line of `docs/rollover.1`, `CHANGELOG.md`
    (date the section), `README.md` status, and the release notes `docs/releases/<v>.md`.
-   `cargo run -p rollover-cli -- --version` prints it.
+   `cargo run -p rollover -- --version` prints it.
 5. **Knowledge base.** `python3 tools/kbgen.py -o /tmp/t.toml && diff data/time-symbols.toml /tmp/t.toml`
    and the same for `tools/sysgen.py`; `rollover kb verify`.
 6. **Build and verify**, from a clean checkout of the commit to be tagged:
@@ -71,9 +72,8 @@ What is pinned, and where:
    `<notes>` is `docs/releases/<v>.md`: the paste-ready release notes, written and
    committed as part of the release preparation (step 4). They contain the version's
    `CHANGELOG.md` section plus the content of `dist/SHA256SUMS`. Attach `provenance.json`.
-9. **crates.io** (optional, owner decision; PLAN.md "Open decisions"): the crates have
-   `publish = false`. Publishing needs `publish = true`, crate metadata (description,
-   keywords, readme) and publishing the workspace crates in dependency order.
+9. **crates.io** (owner decision; PLAN.md "Open decisions"): see section 5. Publish
+   only after the tag and the GitHub release, from the same commit.
 
 ## 3. What the provenance record says
 
@@ -102,3 +102,77 @@ provenance.json
 The binaries embed the knowledge base and need nothing at run time for static analysis;
 firmware images need bubblewrap, `prlimit` and unblob, `confirm` needs bubblewrap and
 qemu-user (USER-GUIDE.md section 1).
+
+## 5. Publishing to crates.io
+
+The workspace is prepared so that `cargo install rollover` works once the crates are
+published; nothing has been published yet. All twelve crates must be published, because
+the binary depends on every library crate:
+
+- The binary package is **`rollover`** (directory `crates/rollover-cli/`, binary name
+  `rollover`). The library crates keep their `rollover-*` names and a short README
+  (`crates/README.md`) that points to the binary.
+- Every crate inherits `publish = true`, licence, repository, homepage and version from
+  `[workspace.package]` and has its own description, keywords (at most five) and
+  categories.
+- Internal dependencies are `path` plus an exact version (`version = "=1.0.0"` in
+  `[workspace.dependencies]`), so the published crates always use each other at the same
+  version. Bump these together with the workspace version (checklist step 4).
+- Files outside a crate's directory are not packaged. The knowledge base
+  (`crates/rollover-kb/data/*.toml`) and the clock shim
+  (`crates/rollover-emu/shim/rollover-timeshim.c`) are therefore symbolic links to
+  `data/` and `shim/`; `cargo package` stores the files they point to. Tests that read
+  `docs/`, `schema/` or `rollover.toml.example` are not run from the packaged crates.
+- All twelve names were free on crates.io on 2026-12-14
+  (`https://crates.io/api/v1/crates/<name>` returned 404 for `rollover` and every
+  `rollover-*` name).
+
+**Check** (no upload; builds every crate from its packaged form against the others,
+using a temporary local registry):
+
+```
+cargo publish --workspace --dry-run --locked
+cargo package --list -p rollover-kb     # shows data/*.toml as regular files
+```
+
+The dry run passed for all twelve crates on the 1.0.0 metadata commit (Rust 1.97.0).
+
+**Publish order.** A crate can only be published after the crates it depends on.
+With Cargo 1.90 or later, one command publishes the workspace in dependency order and
+waits for each crate to appear in the index:
+
+```
+cargo login                       # token from https://crates.io/settings/tokens
+cargo publish --workspace --locked
+```
+
+The equivalent manual sequence (each command waits until the crate is available):
+
+```
+cargo publish --locked -p rollover-model
+cargo publish --locked -p rollover-sandbox
+cargo publish --locked -p rollover-fs
+cargo publish --locked -p rollover-elf
+cargo publish --locked -p rollover-kb
+cargo publish --locked -p rollover-image
+cargo publish --locked -p rollover-report
+cargo publish --locked -p rollover-heur
+cargo publish --locked -p rollover-emu
+cargo publish --locked -p rollover-analysis
+cargo publish --locked -p rollover-unpack
+cargo publish --locked -p rollover
+```
+
+Before the dependencies exist on crates.io, `cargo publish --dry-run -p <crate>` fails
+for every crate except `rollover-model` and `rollover-sandbox` (their dependencies are
+not found in the index); use the `--workspace` dry run above, or
+`cargo package --no-verify -p <crate>` to inspect a single crate's contents.
+
+A published version cannot be replaced, only yanked: if a crate fails half-way, fix the
+problem, bump the patch version of the whole workspace and publish all crates again.
+
+**After publishing**: check `cargo install rollover --locked` in a clean container (it
+needs a C compiler for Capstone and the clock shim), add the crates.io badge
+(`https://img.shields.io/crates/v/rollover`) to the README and remove "coming soon" from
+its install section.
+

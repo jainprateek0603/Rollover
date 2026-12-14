@@ -194,7 +194,7 @@ def main():
     ap.add_argument("--bombs-only", action="store_true")
     a = ap.parse_args()
     if not ROLLOVER.exists():
-        sys.exit("build first: cargo build --release -p rollover-cli")
+        sys.exit("build first: cargo build --release -p rollover")
     results = {}
     ok = True
     if not a.bombs_only:

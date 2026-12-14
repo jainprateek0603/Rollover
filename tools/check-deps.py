@@ -22,7 +22,7 @@ ALLOWED = {
     # Capstone (a C library) is confined to rollover-heur (decision D9); only the CLI
     # links it, through the Heuristics trait of rollover-analysis.
     "rollover-heur": {"rollover-model"},
-    "rollover-cli": {
+    "rollover": {
         "rollover-model", "rollover-fs", "rollover-elf", "rollover-kb",
         "rollover-analysis", "rollover-report", "rollover-image", "rollover-sandbox",
         "rollover-unpack", "rollover-emu", "rollover-heur",

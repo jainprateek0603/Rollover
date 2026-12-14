@@ -45,7 +45,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --workspace --locked
-      - run: cargo run --locked -p rollover-cli -- --version
+      - run: cargo run --locked -p rollover -- --version
       - run: python3 tools/check-deps.py
 
   msrv:
@@ -97,7 +97,7 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo build --release --locked -p rollover-cli
+      - run: cargo build --release --locked -p rollover
       - name: M1 and M2 acceptance criteria on the corpus
         run: python3 corpus/evaluate.py
       - run: cargo test --locked -p rollover-elf --test corpus
@@ -128,11 +128,11 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test --locked -p rollover-sandbox -p rollover-image -p rollover-unpack -p rollover-cli
+      - run: cargo test --locked -p rollover-sandbox -p rollover-image -p rollover-unpack -p rollover
       - run: python3 corpus/fetch-toolchains.py $BOOTLIN
       - run: python3 corpus/build.py $BOOTLIN
       - run: python3 corpus/firmware.py
-      - run: cargo build --release --locked -p rollover-cli
+      - run: cargo build --release --locked -p rollover
       - name: M3 acceptance criteria (upgrade pair, extraction bombs)
         run: python3 corpus/evaluate-firmware.py
 
@@ -160,10 +160,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: The clock shim compiles without warnings
         run: cc -shared -fPIC -O2 -Wall -Wextra -Werror -o /dev/null shim/rollover-timeshim.c -ldl
-      - run: cargo test --locked -p rollover-sandbox -p rollover-emu -p rollover-cli
+      - run: cargo test --locked -p rollover-sandbox -p rollover-emu -p rollover
       - run: python3 corpus/fetch-toolchains.py $BOOTLIN
       - run: python3 corpus/fetch-busybox.py
-      - run: cargo build --release --locked -p rollover-cli
+      - run: cargo build --release --locked -p rollover
       - name: M4 acceptance (probe outcomes per C library and time_t width)
         run: python3 corpus/evaluate-dynamic.py
       - name: Spike measurement (guest time paths reached by the shim)
@@ -192,7 +192,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --locked -p rollover-heur -p rollover-elf -p rollover-analysis
-      - run: cargo build --release --locked -p rollover-cli
+      - run: cargo build --release --locked -p rollover
       - name: M5 acceptance (heuristics on the corpus)
         run: python3 corpus/evaluate-heuristics.py ubuntu-armhf-glibc ubuntu-i686-glibc ubuntu-x86_64-glibc ubuntu-x86_64-musl $BOOTLIN
 
@@ -219,7 +219,7 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo build --release --locked -p rollover-cli
+      - run: cargo build --release --locked -p rollover
       - run: cargo run --release --locked -p rollover-analysis --example synth-tree -- "$RUNNER_TEMP/tree"
       - name: Scan the tree with 4 jobs, fail above 10 s
         run: |

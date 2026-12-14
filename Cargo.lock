@@ -416,22 +416,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rollover-analysis"
-version = "1.0.0"
-dependencies = [
- "rayon",
- "rollover-elf",
- "rollover-fs",
- "rollover-image",
- "rollover-kb",
- "rollover-model",
- "serde",
- "serde_json",
- "toml",
-]
-
-[[package]]
-name = "rollover-cli"
+name = "rollover"
 version = "1.0.0"
 dependencies = [
  "clap",
@@ -448,6 +433,21 @@ dependencies = [
  "rollover-unpack",
  "rustix",
  "serde_json",
+]
+
+[[package]]
+name = "rollover-analysis"
+version = "1.0.0"
+dependencies = [
+ "rayon",
+ "rollover-elf",
+ "rollover-fs",
+ "rollover-image",
+ "rollover-kb",
+ "rollover-model",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]

@@ -189,7 +189,7 @@ def build(target, spec, tc_root, target_dir, epoch):
         "--target",
         target,
         "-p",
-        "rollover-cli",
+        "rollover",
     ]
     run(cmd, cwd=REPO, env=env)
     binary = target_dir / target / "release" / "rollover"

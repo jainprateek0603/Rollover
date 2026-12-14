@@ -6,6 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+readme = "../README.md"
+keywords = ["y2038", "firmware", "unblob", "sandbox"]
+categories = ["embedded", "development-tools"]
 publish.workspace = true
 
 [lints]

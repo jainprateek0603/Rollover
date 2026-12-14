@@ -13,10 +13,10 @@ use rollover_model::{Category, LibcFamily, TimeMode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub const ABI_TOML: &str = include_str!("../../../data/abi.toml");
-pub const TIME_SYMBOLS_TOML: &str = include_str!("../../../data/time-symbols.toml");
-pub const TIMELINE_TOML: &str = include_str!("../../../data/timeline.toml");
-pub const SYSCALLS_TOML: &str = include_str!("../../../data/syscalls.toml");
+pub const ABI_TOML: &str = include_str!("../data/abi.toml");
+pub const TIME_SYMBOLS_TOML: &str = include_str!("../data/time-symbols.toml");
+pub const TIMELINE_TOML: &str = include_str!("../data/timeline.toml");
+pub const SYSCALLS_TOML: &str = include_str!("../data/syscalls.toml");
 
 /// File names inside a knowledge-base directory, in hashing order.
 pub const FILES: [&str; 4] = [

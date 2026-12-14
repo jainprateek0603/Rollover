@@ -974,7 +974,7 @@ mod tests {
     }
 
     /// `docs/rule-reference.md` must match the rule metadata. Regenerate with
-    /// `cargo run -p rollover-cli -- rules --format markdown > docs/rule-reference.md`.
+    /// `cargo run -p rollover -- rules --format markdown > docs/rule-reference.md`.
     #[test]
     fn rule_reference_is_up_to_date() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/rule-reference.md");
