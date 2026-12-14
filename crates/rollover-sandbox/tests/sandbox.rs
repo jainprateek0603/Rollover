@@ -228,6 +228,35 @@ fn entry_limit_stops_a_file_flood() {
 }
 
 #[test]
+fn entry_limit_holds_against_a_fast_burst() {
+    // `touch` with thousands of names creates files far faster than a shell loop (about
+    // the rate of unsquashfs on a small-file SquashFS). With a fixed 100 ms poll this
+    // overshot the limit by more than 100 % (docs/STATUS.md, 1.0.0-rc.1); the adaptive
+    // watchdog must stop it close to the limit.
+    let Some(sb) = sandbox() else { return };
+    let d = Dir::new("burst");
+    let limits = Limits {
+        output_entries: 5_000,
+        ..quick()
+    };
+    let r = sb
+        .run(
+            &sh(
+                &d,
+                "for b in $(seq 1 100); do seq -f /out/b$b-%g 1 2000 | xargs touch; done",
+            ),
+            &limits,
+        )
+        .unwrap();
+    assert_eq!(r.limit, Some(LimitHit::OutputEntries(5_000)));
+    assert!(
+        r.output_entries <= 7_500,
+        "overshoot: {} entries for a limit of 5,000",
+        r.output_entries
+    );
+}
+
+#[test]
 fn size_limit_stops_a_byte_flood() {
     let Some(sb) = sandbox() else { return };
     let d = Dir::new("bytes");

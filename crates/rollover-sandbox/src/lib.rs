@@ -22,9 +22,11 @@
 //! inside one) and fails otherwise; callers must then refuse to run the tool. There is no
 //! unsandboxed fallback.
 //!
-//! The output limits are enforced by polling (every [`POLL_INTERVAL`]), so a fast writer
-//! can overshoot them by what it writes in one interval; `RLIMIT_FSIZE` bounds every single
-//! file. The kernel exempts the root user from `RLIMIT_NPROC`; since the sandbox user maps
+//! The output limits are enforced by polling, so a fast writer can overshoot them by what
+//! it writes between two measurements. The interval adapts ([`next_poll_interval`]): from
+//! [`MIN_POLL_INTERVAL`] while a measurement is cheap or the output grows fast toward a
+//! limit, up to [`POLL_INTERVAL`] for large, slowly growing trees. `RLIMIT_FSIZE` bounds
+//! every single file. The kernel exempts the root user from `RLIMIT_NPROC`; since the sandbox user maps
 //! to the user running Rollover, the process limit only applies when Rollover does not run
 //! as root (the PID namespace and the wall-clock kill still contain a fork flood).
 //!
@@ -47,8 +49,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-/// How often the watchdog measures the output directory and the elapsed time.
+/// Longest time between two measurements of the output directory and the elapsed time.
 pub const POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Shortest time between two measurements (see [`next_poll_interval`]).
+pub const MIN_POLL_INTERVAL: Duration = Duration::from_millis(2);
 
 /// User and group id inside the sandbox (`nobody`).
 pub const SANDBOX_ID: u32 = 65534;
@@ -487,6 +492,8 @@ impl Sandbox {
         drop(filter);
         let mut child = spawned?;
         let mut limit = None;
+        let mut last: Option<(Instant, Measure)> = None;
+        let mut interval = MIN_POLL_INTERVAL;
         let status = loop {
             if let Some(s) = child.try_wait()? {
                 break Some(s);
@@ -495,18 +502,28 @@ impl Sandbox {
             if elapsed >= limits.wall_time {
                 limit = Some(LimitHit::WallTime(limits.wall_time));
             } else {
+                let t0 = Instant::now();
                 let m = measure(&job.output.host, limits.output_bytes, limits.output_entries);
                 if m.bytes > limits.output_bytes {
                     limit = Some(LimitHit::OutputBytes(limits.output_bytes));
                 } else if m.entries > limits.output_entries {
                     limit = Some(LimitHit::OutputEntries(limits.output_entries));
                 }
+                let growth = last.map(|(t, prev)| {
+                    let d = Measure {
+                        bytes: m.bytes.saturating_sub(prev.bytes),
+                        entries: m.entries.saturating_sub(prev.entries),
+                    };
+                    (d, t0.duration_since(t))
+                });
+                interval = next_poll_interval(m, t0.elapsed(), growth, limits);
+                last = Some((t0, m));
             }
             if limit.is_some() {
                 kill(&mut child);
                 break None;
             }
-            std::thread::sleep(POLL_INTERVAL);
+            std::thread::sleep(interval.min(limits.wall_time.saturating_sub(elapsed)));
         };
         let m = measure(&job.output.host, u64::MAX, u64::MAX);
         Ok(RunReport {
@@ -517,6 +534,44 @@ impl Sandbox {
             output_entries: m.entries,
         })
     }
+}
+
+/// Time until the watchdog's next measurement of the output directory.
+///
+/// `now` is the last measurement and `cost` the time it took; `growth` is how much the
+/// output grew since the measurement before it, and over which time. The watchdog polls
+/// about ten times the measurement's cost apart (so it uses at most a tenth of a CPU and
+/// polls often while the tree is small), and never longer than it takes the output, at
+/// its last observed rate, to fill a quarter of the remaining headroom to either limit,
+/// less the time the next measurement takes. The result lies between
+/// [`MIN_POLL_INTERVAL`] and [`POLL_INTERVAL`].
+pub fn next_poll_interval(
+    now: Measure,
+    cost: Duration,
+    growth: Option<(Measure, Duration)>,
+    limits: &Limits,
+) -> Duration {
+    let mut t = cost.saturating_mul(10);
+    if let Some((d, over)) = growth {
+        let secs = over.as_secs_f64();
+        if secs > 0.0 {
+            for (grew, cur, cap) in [
+                (d.entries, now.entries, limits.output_entries),
+                (d.bytes, now.bytes, limits.output_bytes),
+            ] {
+                if grew > 0 {
+                    let rate = grew as f64 / secs;
+                    let headroom = cap.saturating_sub(cur) as f64;
+                    // The output keeps growing while the next measurement runs.
+                    let until = headroom / 4.0 / rate - cost.as_secs_f64();
+                    t = t.min(Duration::from_secs_f64(
+                        until.clamp(0.0, POLL_INTERVAL.as_secs_f64()),
+                    ));
+                }
+            }
+        }
+    }
+    t.clamp(MIN_POLL_INTERVAL, POLL_INTERVAL)
 }
 
 /// Kills bubblewrap. Its child (PID 1 of the sandbox's PID namespace) has a parent-death
@@ -604,6 +659,54 @@ mod tests {
         let e = Sandbox::new(OsStr::new("/nonexistent/bwrap"), OsStr::new("prlimit")).unwrap_err();
         assert!(matches!(e, SandboxError::Missing(_)), "{e}");
         assert!(e.to_string().starts_with("sandbox unavailable"));
+    }
+
+    #[test]
+    fn poll_interval_adapts_to_cost_and_growth() {
+        let limits = Limits {
+            output_entries: 5_000,
+            output_bytes: 1 << 30,
+            ..Limits::default()
+        };
+        let m = |entries, bytes| Measure { bytes, entries };
+        let ms = Duration::from_millis;
+        // Cheap measurement, no growth known yet: poll at the shortest interval.
+        assert_eq!(
+            next_poll_interval(m(0, 0), Duration::from_micros(20), None, &limits),
+            MIN_POLL_INTERVAL
+        );
+        // Expensive measurement of a slowly growing tree: the longest interval.
+        assert_eq!(
+            next_poll_interval(m(100, 0), ms(50), Some((m(1, 0), ms(100))), &limits),
+            POLL_INTERVAL
+        );
+        // 1,000 entries in 100 ms with 4,000 left: a quarter of the headroom fills in
+        // 100 ms, so only the cost rule (10 x 4 ms) applies.
+        assert_eq!(
+            next_poll_interval(m(1_000, 0), ms(4), Some((m(1_000, 0), ms(100))), &limits),
+            ms(40)
+        );
+        // 100,000 entries/s with 2,000 left: a quarter of it fills in 5 ms, less the 1 ms
+        // the next measurement takes.
+        assert_eq!(
+            next_poll_interval(m(3_000, 0), ms(1), Some((m(1_000, 0), ms(10))), &limits),
+            ms(4)
+        );
+        // Fast byte growth near the byte limit decides as well; at the limit, the shortest.
+        assert_eq!(
+            next_poll_interval(
+                m(10, 1 << 30),
+                ms(4),
+                Some((m(0, 1 << 20), ms(10))),
+                &limits
+            ),
+            MIN_POLL_INTERVAL
+        );
+        // Shrinking output (an extractor deleting files) is no growth.
+        assert_eq!(
+            next_poll_interval(m(10, 0), ms(20), Some((m(0, 0), ms(10))), &limits),
+            POLL_INTERVAL
+        );
     }
 
     #[test]

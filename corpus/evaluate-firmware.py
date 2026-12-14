@@ -166,10 +166,11 @@ def bombs(results):
                 continue
             info = json.loads(r.stdout)
             size, entries, biggest = measure(work)
-            # The watchdog polls every 100 ms; allow one poll's worth of overshoot plus
-            # one maximal file on top of the configured totals.
+            # The watchdog polls (adaptively, see rollover-sandbox): allow one maximal
+            # file on top of the byte total and half the entry limit on top of the
+            # entries (measured at 1.0.0: at most 19 % over on the 20,200-entry SquashFS).
             inside = (size <= LIMITS["max_output"] + LIMITS["max_file_size"]
-                      and entries <= 2 * LIMITS["max_entries"]
+                      and entries <= LIMITS["max_entries"] * 3 // 2
                       and biggest <= LIMITS["max_file_size"]
                       and secs < LIMITS["wall_time"])
             ok &= inside
