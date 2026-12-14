@@ -35,6 +35,16 @@ with `python3 corpus/openwrt.py --require`.
 
 ## Install
 
+**Install script** (Linux x86-64 or AArch64; verifies the SHA-256 and installs to
+`~/.local/bin`, no sudo):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/jainprateek0603/Rollover/main/install.sh | sh
+```
+
+`ROLLOVER_VERSION=1.0.0` pins a version (default: the latest release) and
+`ROLLOVER_INSTALL_DIR=/usr/local/bin` picks another destination.
+
 **Release binary** (x86-64 Linux, statically linked; AArch64 is in the same
 [release](https://github.com/jainprateek0603/Rollover/releases/tag/v1.0.0)):
 
