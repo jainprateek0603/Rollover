@@ -1,6 +1,6 @@
 # Rollover architecture
 
-Status: v1.0 (milestone M6) implements sections 5-14 for root file system directories,
+Status: release 1.0.0 (milestone M6, 2026-12-14) implements sections 5-14 for root file system directories,
 single ELF files and firmware images (section 13: sandboxed unblob, root discovery,
 kernel, file systems, time-zone data, component versions), with SARIF output,
 `rollover diff`, dynamic confirmation (section 12: `rollover confirm` under qemu-user

@@ -29,10 +29,10 @@ What is pinned, and where:
 
 ## 2. Checklist
 
-1. **Main is green.** GitHub Actions or, while Actions cannot run, every job of
-   `.github/workflows/ci.yml` run locally with the results in `docs/STATUS.md` (fmt,
-   clippy, test, msrv, deny, audit, corpus, unpack, confirm, heuristics, kb-reproducible,
-   perf, fuzz).
+1. **Main is green.** Every job of `.github/workflows/ci.yml` passes on GitHub Actions
+   for the commit to be tagged (fmt, clippy, test, msrv, deny, audit, corpus, unpack,
+   confirm, heuristics, kb-reproducible, perf, fuzz). If Actions cannot run, run every
+   job locally and record the results in `docs/STATUS.md`, as was done for 1.0.0.
 2. **Fuzzing.** Each target of `fuzz/` has run for one hour without a crash on the
    release commit's parsers (`docs/SECURITY-REVIEW.md` section 4 records the last runs).
 3. **Advisories.** `cargo deny --locked check advisories bans licenses sources` and
@@ -72,8 +72,7 @@ What is pinned, and where:
    `<notes>` is `docs/releases/<v>.md`: the paste-ready release notes, written and
    committed as part of the release preparation (step 4). They contain the version's
    `CHANGELOG.md` section plus the content of `dist/SHA256SUMS`. Attach `provenance.json`.
-9. **crates.io** (owner decision; PLAN.md "Open decisions"): see section 5. Publish
-   only after the tag and the GitHub release, from the same commit.
+9. **crates.io**: see section 5. Publish only after the tag and the GitHub release.
 
 ## 3. What the provenance record says
 
@@ -105,9 +104,11 @@ qemu-user (USER-GUIDE.md section 1).
 
 ## 5. Publishing to crates.io
 
-The workspace is prepared so that `cargo install rollover` works once the crates are
-published; nothing has been published yet. All twelve crates must be published, because
-the binary depends on every library crate:
+`cargo install rollover` installs the binary from crates.io. All twelve crates must be
+published, because the binary depends on every library crate. Publication of 1.0.0
+started on 2026-12-14, after the GitHub release, from `main`: the packaging metadata was
+added after the `v1.0.0` tag and changes package names, metadata and the paths of the
+embedded data files, not the analysis.
 
 - The binary package is **`rollover`** (directory `crates/rollover-cli/`, binary name
   `rollover`). The library crates keep their `rollover-*` names and a short README
@@ -123,7 +124,7 @@ the binary depends on every library crate:
   (`crates/rollover-emu/shim/rollover-timeshim.c`) are therefore symbolic links to
   `data/` and `shim/`; `cargo package` stores the files they point to. Tests that read
   `docs/`, `schema/` or `rollover.toml.example` are not run from the packaged crates.
-- All twelve names were free on crates.io on 2026-12-14
+- All twelve names were free on crates.io on 2026-12-14, before the first publication
   (`https://crates.io/api/v1/crates/<name>` returned 404 for `rollover` and every
   `rollover-*` name).
 
@@ -167,6 +168,15 @@ Before the dependencies exist on crates.io, `cargo publish --dry-run -p <crate>`
 for every crate except `rollover-model` and `rollover-sandbox` (their dependencies are
 not found in the index); use the `--workspace` dry run above, or
 `cargo package --no-verify -p <crate>` to inspect a single crate's contents.
+
+**Rate limit.** crates.io limits how fast new crate names can be registered: after a
+short burst it accepts only about one new crate every ten minutes, and an upload over
+the limit is refused with a message that says when to retry. Twelve new crates
+therefore cannot be published in one go, and a workspace publish is likely to stop
+part-way.
+Continue with the manual sequence above from the first crate that is not yet on
+crates.io, waiting as the message says (an already published version cannot be uploaded
+again). The limit concerns new names, so it matters mainly for the first publication.
 
 A published version cannot be replaced, only yanked: if a crate fails half-way, fix the
 problem, bump the patch version of the whole workspace and publish all crates again.

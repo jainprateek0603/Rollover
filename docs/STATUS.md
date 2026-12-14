@@ -1,11 +1,15 @@
 # Status
 
-Last updated: 2026-12-14, release of **1.0.0** (milestone M6 - Release (v1.0)).
-Version **1.0.0**: every milestone M0-M6 is built and the four conditions that kept
-1.0.0-rc.1 a release candidate are met or explicitly accepted by the owner ("Version
-decision" below).
+Last updated: 2026-12-14, after the release of **1.0.0** (milestone M6 - Release (v1.0)).
 
-## Project state at v1.0
+Rollover 1.0.0 is released: tag `v1.0.0` (commit `bacecf5`), a
+[GitHub release](https://github.com/jainprateek0603/Rollover/releases/tag/v1.0.0) with
+statically linked binaries for x86-64 and AArch64 Linux, `SHA256SUMS` and
+`provenance.json`, and hosted CI green on `main`. This page describes the current state
+first; the sections under "History" record how 1.0.0 was reached and describe the state
+at the time they were written.
+
+## Project state at 1.0.0
 
 Rollover scans firmware images (unblob in a bubblewrap sandbox), root file system
 directories and single ELF files for 2036/2038/2106 time problems without source code:
@@ -16,96 +20,30 @@ in sandboxed worker processes), dynamic confirmation under qemu-user with a cloc
 in a seccomp sandbox, JSON/HTML/text/SARIF reports, suppressions and report diffs.
 43 rules (42 built; RO-UTMP-001 is future work). 12 crates, 183 tests, 8 fuzz targets.
 
-## Done for 1.0.0 (since 1.0.0-rc.1)
+## Release 1.0.0
 
-- **Real OpenWrt images** (`corpus/openwrt.py --require`, section "Real firmware" below):
-  OpenWrt 21.02.7 and 22.03.5 `armvirt/32` root file systems downloaded from
-  downloads.openwrt.org, SHA-256 equal to the release `sha256sums`; the M3 acceptance
-  criteria hold on them. The script's URLs and target name were right and needed no
-  change.
-- **Fixes found on the real images**, each with a test that failed before:
-  - procd's `lib/libpreload-seccomp.so` and `lib/libpreload-trace.so` (22.03) define
-    `__libc_start_main` and `__uClibc_main` to hook start-up and were reported as two
-    uClibc-ng C library instances. A library that needs a C library is no longer one
-    (`start_up_wrappers_are_not_c_libraries`).
-  - `sbin/rpcd` and `usr/sbin/uhttpd` (22.03) import the legacy `dlsym` next to
-    `__stat_time64`/`__time64` (musl's `<dlfcn.h>` header-order quirk, RESEARCH.md 2.2)
-    and were reported as `mixed` with RO-ABI-006 and a Medium RO-ABI-007. On musl a
-    legacy `dlsym` next to time64 imports no longer counts as a 32-bit entry point; a
-    `dlsym` lookup of a legacy time name is still RO-ABI-010
-    (`musl_legacy_dlsym_in_a_time64_build`).
-- **Unpack watchdog overshoot bounded** (known limitation of rc.1; it also failed the M3
-  bomb check once on this machine: 10,364 entries for a limit of 5,000): the sandbox
-  watchdog polls every 2-100 ms instead of every 100 ms, depending on the cost of a
-  measurement and on how fast the output approaches a limit
-  (`rollover_sandbox::next_poll_interval`). 20,200-entry SquashFS bomb, ten runs:
-  5,157-5,967 entries (was up to 12,846). New sandbox test
-  `entry_limit_holds_against_a_fast_burst` (fails with the fixed interval);
-  `corpus/evaluate-firmware.py` now allows 1.5 times the entry limit instead of twice.
-- Version 1.0.0 (Cargo.toml/lock, manual page, README, CHANGELOG); SECURITY-REVIEW
-  section 7 records the owner's acceptance.
-- Decisions taken without the owner (recorded here): the script's default pair stays
-  21.02.7 vs 22.03.5 (the newest 22.03 is 22.03.7; 22.03.5 is what PLAN.md and the
-  synthetic pair model); the musl version string is not read for 1.0.0 (the time64
-  capability, which the rules use, is detected); Capstone is not vendored from upstream
-  5.0.9 sources (a C build change at release time, against keeping `capstone-sys`);
-  the Debian scan is left to future work because its mirror is refused here.
-
-## Done in M6
-
-- **Heuristic stage in worker processes** (THREAT-MODEL T16; ARCHITECTURE 14.2, decision
-  D12): `rollover __heur-worker` processes, each in the bubblewrap sandbox with the
-  seccomp deny-list when bubblewrap works, else plain processes with a warning. Default
-  for every scan, because the bundled Capstone 5.0.6 has a reachable advisory
-  (CVE-2025-68114, SECURITY-REVIEW SR-04) and no fixed `capstone-sys` exists.
-  `--isolate` requires the sandbox (exit 3 without it), `--no-isolate` runs in-process,
-  `--isolate-timeout` (300 s per file). Crashes, hangs and garbage answers cost one file's
-  heuristic facts (unit tests with misbehaving workers); reports are byte-identical with
-  and without workers (CLI test; whole corpus).
-- **Security review** ([SECURITY-REVIEW.md](SECURITY-REVIEW.md)): 10 findings. Fixed:
-  SR-01 (High: `confirm` read guest-planted symbolic links from its work directory, so a
-  firmware program could copy a host file into the report), SR-02 and SR-03 (chunk files
-  and unblob logs read through symbolic links), SR-05 (seccomp deny-list now also in the
-  unpack sandbox). Mitigated and tracked: SR-04 (Capstone advisory). Accepted and
-  tracked: SR-06 (unpack sandbox maps to root when Rollover runs as root), SR-07 (plain
-  workers without bubblewrap). Informational: SR-08..SR-10.
-- **Fuzzing**: one-hour runs of the five targets that had none (`loader_config`,
-  `image_facts`, `confirm_logs`, `heur_scan`, `dwarf_summary`): no crash (table below).
-  Every target has now had a one-hour run.
-- **Release builds** ([RELEASING.md](RELEASING.md), decision D13): `tools/release.py`
-  builds static musl binaries for x86-64 (static-pie) and AArch64 (static) with pinned
-  Rust 1.97.0 and Bootlin musl toolchains (SHA-256 equal to Bootlin's published values),
-  remapped paths and `SOURCE_DATE_EPOCH`; `--verify` builds twice from scratch and
-  compares; output: archives, bare binaries, `SHA256SUMS`, `provenance.json`. The clock
-  shim inside is built as a glibc object for the target architecture.
-- **Profiling and performance** (section below).
-- **Documentation**: manual page [rollover.1](rollover.1) (a test checks that it names
-  every option of every command and the version), [USER-GUIDE.md](USER-GUIDE.md),
-  [RELEASING.md](RELEASING.md), [SECURITY-REVIEW.md](SECURITY-REVIEW.md), README (status,
-  install, quick start, real example output, safety, limitations), ARCHITECTURE (status,
-  11, 14.2, D12, D13), THREAT-MODEL (T1, T9, T10, T12, T16 at v1.0), RESEARCH (items
-  4-6), RULES and rule reference (RO-UTMP-001 future work), CHANGELOG.
-- **Research items** (RESEARCH.md 12): item 4 answered except ntpclient (lwIP SNTP >= 2.0
-  and ntpdate/sntp handle the NTP era); item 5 answered for glibc (>= 2.28 reads the
-  64-bit TZif block on every ABI) and uClibc-ng 1.0.50 (reads only the TZ string, from
-  the footer of version 2+ files: slim files work), open for musl; item 6 answered
-  (glibc utmp/lastlog seconds `int32_t` up to 2.39, `__uint32_t` from 2.40 on the
-  `__WORDSIZE_TIME64_COMPAT32` ABIs). ntpclient and musl's sources were not reachable
-  from this environment.
-- `HeurFacts` deserialises with defaults for omitted fields (needed by the worker
-  protocol); the JSON Schema shows the defaults.
-
-## Version decision: 1.0.0
-
-1.0.0-rc.1 named four conditions for 1.0.0. Owner decision of 2026-12-14: release
-1.0.0. How each condition was met or accepted:
-
-| # | Condition (rc.1) | Outcome for 1.0.0 |
-|---|---|---|
-| 1 | External security review, or the owner's acceptance of the internal one | **Accepted**: the owner accepts the internal review (SECURITY-REVIEW.md, section 7). An external review stays recommended (future work 2). |
-| 2 | Capstone >= 5.0.7, or acceptance of the contained advisory | **Accepted**: checked 2026-12-14, the newest `capstone-sys` is still 0.18.0 (Capstone 5.0.6); upstream has tagged 5.0.7-5.0.9 but no `capstone-sys` release bundles them. The owner accepts the advisory as contained by the sandboxed heuristic workers (SR-04, SR-04a). |
-| 3 | One real OpenWrt pair through `corpus/openwrt.py` | **Met**: 21.02.7 vs 22.03.5 `armvirt/32`, checksums verified, all M3 checks pass after two analysis fixes and the watchdog fix (section "Real firmware"). The optional Debian 12 vs 13 armhf scan was not done: `deb.debian.org` is refused by this environment's network policy (HTTP 403 from the proxy), so `mmdebstrap` could not fetch the archive. |
-| 4 | A hosted CI run | **Pending, released anyway**: checked once on 2026-12-14. The push to `main` at 08:07 UTC (run 49241142857) and a `workflow_dispatch` of `ci.yml` on `v1.0.0` (run 49247128621) were both refused with "The job was not started because recent account payments have failed or your spending limit needs to be increased". Hosted CI stays pending on the owner's billing fix; every CI job was run locally (table below) and the owner chose to release anyway. |
+- **GitHub release** (2026-12-14): `rollover-1.0.0-x86_64-unknown-linux-musl` (static-pie)
+  and `rollover-1.0.0-aarch64-unknown-linux-musl` (static), each as a bare binary and as a
+  `.tar.gz` archive with the manual page, README, CHANGELOG, user guide and licences;
+  `SHA256SUMS` (also in [releases/1.0.0.md](releases/1.0.0.md)) and `provenance.json`.
+  Built with `python3 tools/release.py --verify` from `bacecf5`, which the provenance
+  record lists as unmodified, with the double-build comparison done for both targets.
+- **Hosted CI**: GitHub Actions runs again since 2026-12-14. The first run on `main` that
+  started (run 49294607918, commit `083b079`, the 1.0.0 code plus crates.io packaging
+  metadata and contributor docs) passed all 13 jobs of `.github/workflows/ci.yml`, as did
+  every later run on `main`. Runs before that, including the tagged commit's, were refused
+  before any job started (account billing; see "Version decision" below), so 1.0.0 itself
+  was checked by running every CI job locally ("Local CI results before the release").
+- **Real firmware**: verified on the official OpenWrt 21.02.7 and 22.03.5 `armvirt/32`
+  images (section "Real firmware" below).
+- **Install script**: `install.sh` (README "Install") downloads the release archive and
+  `SHA256SUMS`, verifies the checksum and installs the binary; checked against the
+  published release on x86-64.
+- **crates.io**: the twelve crates are being published in dependency order, `rollover`
+  (the binary package) last; crates.io accepts only about one new crate every ten minutes
+  after a first burst, so this takes a while. `cargo install rollover` works once
+  `rollover` 1.0.0 is listed at <https://crates.io/crates/rollover>
+  ([RELEASING.md](RELEASING.md) section 5).
 
 ## Measured results
 
@@ -185,37 +123,6 @@ capability comes from the `__clock_gettime64` export and is right on both images
 | `corpus/evaluate-dynamic.py` (M4) | 92 probe results, 0 mismatches; evidence merge ok; spike 48 runs |
 | `corpus/evaluate-heuristics.py` (M5, now through sandboxed workers) | A: time32 precision 1.00 (50/50), unknown rate 0.504 over 1,050 static probes; B: no dynamic regression (66 uClibc-ng 1.0.50 objects unknown -> time64 as in M5); C: 3/3; D: 12/12, 0/8 false positives, 0 on 288 Tier 1 objects; E: 7/7; G: 8/8 |
 
-## Local CI results
-
-GitHub Actions cannot start jobs (account billing): checked once for this release on
-2026-12-14 (runs 49241142857 on `main` and 49247128621, a `workflow_dispatch` on
-`v1.0.0`; both refused before any job started). Hosted CI stays pending on the owner's
-billing fix; the owner chose to release anyway. Every job of `.github/workflows/ci.yml`
-was run locally on 2026-12-14 on the `v1.0.0` branch (1.0.0 version commit plus docs), in
-a fresh Ubuntu 24.04 container running as root, 4 CPUs, Rust 1.97.0 stable, 1.85 and
-nightly, `RUSTFLAGS=-D warnings`, all 18 toolchains built (not only the CI subset),
-unblob 26.11.26 in a virtual environment, bubblewrap and qemu-user from Ubuntu.
-
-| CI job | Command(s) | Result |
-|---|---|---|
-| fmt | `cargo fmt --all --check` | pass |
-| clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` | pass |
-| test | `cargo test --workspace --locked`; `cargo run --locked -p rollover-cli -- --version`; `python3 tools/check-deps.py` | pass: 183 tests, 0 failed; `rollover 1.0.0`; dependency rules ok (12 crates) |
-| msrv | `cargo +1.85 check --workspace --all-targets --locked` | pass |
-| deny | `cargo deny --locked check advisories bans licenses sources` (0.22.3) | pass (duplicate-version warnings for `syn`, `winnow`) |
-| audit | `cargo audit --deny warnings` (0.23.0, 1,641 advisories) | pass, 92 crates (Capstone's C advisories are outside RustSec: SECURITY-REVIEW SR-04, SR-04a, section 7) |
-| corpus | `gen-expected.py --check`; `fetch-toolchains.py` (all 18); `build.py` (all); `verify.py`; release build; `evaluate.py`; `cargo test -p rollover-elf --test corpus` | pass: 1,900 objects, 0 mismatches; precision and recall 1.0 for every class; M1/M2 criteria 7/7; corpus test ok |
-| unpack | `ROLLOVER_REQUIRE_SANDBOX=1 ROLLOVER_REQUIRE_UNBLOB=1 cargo test --locked -p rollover-sandbox -p rollover-image -p rollover-unpack -p rollover-cli`; `corpus/firmware.py`; `corpus/evaluate-firmware.py`; additionally `corpus/openwrt.py --require` | pass: 79 tests, none skipped; M3 criteria met on the synthetic and the real OpenWrt pair; 20,200-entry SquashFS stopped at 5,157-5,967 entries in 12 runs (limit 5,000, tolerance 7,500) |
-| confirm | shim with `-Wall -Wextra -Werror`; `ROLLOVER_REQUIRE_SANDBOX=1 cargo test --locked -p rollover-sandbox -p rollover-emu -p rollover-cli`; `fetch-busybox.py`; `evaluate-dynamic.py`; `spike/run.py` | pass: 62 tests; 92 probe results, 0 mismatches, evidence merge ok; spike 48 runs |
-| heuristics | `corpus/heur/build.py`; `fetch-timeclients.py`; `cargo test -p rollover-heur -p rollover-elf -p rollover-analysis`; release build; `corpus/evaluate-heuristics.py` (all toolchains) | pass: 61 tests; A: time32 precision 1.00 (50/50), unknown rate 0.504; B: no regression; C: 3/3; D: 12/12, 0/8 false positives, 0 on 288 Tier 1 objects; E: 7/7; G: 8/8 |
-| kb-reproducible | `tools/kbgen.py -o OUT` + diff; `tools/sysgen.py -o OUT` + diff | pass (both identical) |
-| perf | `synth-tree`; `rollover scan TREE --jobs 4 --format json --fail-on never` | pass: 2,380-2,679 ms in three runs (limit 10,000) with the default sandboxed workers |
-| fuzz | `cargo +nightly fuzz run -O T -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10` for all 8 targets | pass, no crash: elf_facts 1.48 M runs, dynamic_segment 2.39 M, saferoot_resolver 2.21 M, loader_config 0.75 M, image_facts 1.59 M, confirm_logs 1.74 M, heur_scan 0.37 M, dwarf_summary 3.58 M; the one-hour runs are in "Fuzzing" above (Capstone unchanged since then) |
-| (release, not a CI job) | `python3 tools/release.py --verify` | not run for 1.0.0 (owner step, RELEASING.md step 6) |
-
-The host clock (`date -u`) was unchanged after every batch; all guest execution went
-through `rollover confirm` or a bubblewrap sandbox without capabilities.
-
 ## Known limitations
 
 - **Static binaries**: about half of the corpus's static probes stay `unknown` (every
@@ -251,8 +158,6 @@ through `rollover confirm` or a bubblewrap sandbox without capabilities.
 - **Security**: the security review is internal (accepted by the owner for 1.0.0);
   Capstone 5.0.6 with advisories CVE-2025-68114 and GHSA-8qp8-2vg2-8mr4 is contained by
   the sandboxed workers, not fixed.
-- **Hosted CI**: GitHub Actions refuses to start jobs (account billing); all jobs run
-  locally only.
 
 ## Future work
 
@@ -267,16 +172,144 @@ through `rollover confirm` or a bubblewrap sandbox without capabilities.
    `[[ntp_client]]`; ntpclient and musl TZif research (sources needed).
 5. Static binaries: call graph from `_start`/`main` without symbols to split glibc's two
    time code paths.
-6. Signed provenance (Sigstore / GitHub attestations) and publishing to crates.io
-   (PLAN.md open decision).
+6. Signed provenance (Sigstore / GitHub attestations).
 7. Full-system QEMU fallback for absolute waits (D8).
 8. musl version from the bare version string in `libc.so`.
-9. A green hosted CI run once the owner fixes GitHub billing.
 
-## Next step
+## Next steps
 
-1.0.0 is ready on branch `v1.0.0` (version set, docs and release notes in
-[releases/1.0.0.md](releases/1.0.0.md)). The owner merges it, then follows RELEASING.md
-from step 6: `python3 tools/release.py --verify` on the merge commit, smoke test, tag
-`v1.0.0`, GitHub release with the notes plus `dist/SHA256SUMS` and `provenance.json`. No
-binaries were built or published from this session.
+1. Finish the crates.io publication, then check `cargo install rollover --locked` in a
+   clean container and add the crates.io badge to the README (RELEASING.md section 5,
+   "After publishing").
+2. The future work above, in roughly that order; contributions are welcome
+   ([good-first-issues.md](good-first-issues.md)).
+
+## History
+
+The sections below were written while 1.0.0 was prepared (2026-12-12 to 2026-12-14) and
+are kept as the record of that work. Where they say that hosted CI cannot run or that no
+binaries were built, that was true at the time; "Release 1.0.0" above is the current
+state. Package names are those of the time: the binary package `rollover-cli` has been
+called `rollover` since the crates.io packaging (`cargo run -p rollover`).
+
+### Done for 1.0.0 (since 1.0.0-rc.1)
+
+- **Real OpenWrt images** (`corpus/openwrt.py --require`, section "Real firmware" below):
+  OpenWrt 21.02.7 and 22.03.5 `armvirt/32` root file systems downloaded from
+  downloads.openwrt.org, SHA-256 equal to the release `sha256sums`; the M3 acceptance
+  criteria hold on them. The script's URLs and target name were right and needed no
+  change.
+- **Fixes found on the real images**, each with a test that failed before:
+  - procd's `lib/libpreload-seccomp.so` and `lib/libpreload-trace.so` (22.03) define
+    `__libc_start_main` and `__uClibc_main` to hook start-up and were reported as two
+    uClibc-ng C library instances. A library that needs a C library is no longer one
+    (`start_up_wrappers_are_not_c_libraries`).
+  - `sbin/rpcd` and `usr/sbin/uhttpd` (22.03) import the legacy `dlsym` next to
+    `__stat_time64`/`__time64` (musl's `<dlfcn.h>` header-order quirk, RESEARCH.md 2.2)
+    and were reported as `mixed` with RO-ABI-006 and a Medium RO-ABI-007. On musl a
+    legacy `dlsym` next to time64 imports no longer counts as a 32-bit entry point; a
+    `dlsym` lookup of a legacy time name is still RO-ABI-010
+    (`musl_legacy_dlsym_in_a_time64_build`).
+- **Unpack watchdog overshoot bounded** (known limitation of rc.1; it also failed the M3
+  bomb check once on this machine: 10,364 entries for a limit of 5,000): the sandbox
+  watchdog polls every 2-100 ms instead of every 100 ms, depending on the cost of a
+  measurement and on how fast the output approaches a limit
+  (`rollover_sandbox::next_poll_interval`). 20,200-entry SquashFS bomb, ten runs:
+  5,157-5,967 entries (was up to 12,846). New sandbox test
+  `entry_limit_holds_against_a_fast_burst` (fails with the fixed interval);
+  `corpus/evaluate-firmware.py` now allows 1.5 times the entry limit instead of twice.
+- Version 1.0.0 (Cargo.toml/lock, manual page, README, CHANGELOG); SECURITY-REVIEW
+  section 7 records the owner's acceptance.
+- Decisions taken without the owner (recorded here): the script's default pair stays
+  21.02.7 vs 22.03.5 (the newest 22.03 is 22.03.7; 22.03.5 is what PLAN.md and the
+  synthetic pair model); the musl version string is not read for 1.0.0 (the time64
+  capability, which the rules use, is detected); Capstone is not vendored from upstream
+  5.0.9 sources (a C build change at release time, against keeping `capstone-sys`);
+  the Debian scan is left to future work because its mirror is refused here.
+
+### Done in M6
+
+- **Heuristic stage in worker processes** (THREAT-MODEL T16; ARCHITECTURE 14.2, decision
+  D12): `rollover __heur-worker` processes, each in the bubblewrap sandbox with the
+  seccomp deny-list when bubblewrap works, else plain processes with a warning. Default
+  for every scan, because the bundled Capstone 5.0.6 has a reachable advisory
+  (CVE-2025-68114, SECURITY-REVIEW SR-04) and no fixed `capstone-sys` exists.
+  `--isolate` requires the sandbox (exit 3 without it), `--no-isolate` runs in-process,
+  `--isolate-timeout` (300 s per file). Crashes, hangs and garbage answers cost one file's
+  heuristic facts (unit tests with misbehaving workers); reports are byte-identical with
+  and without workers (CLI test; whole corpus).
+- **Security review** ([SECURITY-REVIEW.md](SECURITY-REVIEW.md)): 10 findings. Fixed:
+  SR-01 (High: `confirm` read guest-planted symbolic links from its work directory, so a
+  firmware program could copy a host file into the report), SR-02 and SR-03 (chunk files
+  and unblob logs read through symbolic links), SR-05 (seccomp deny-list now also in the
+  unpack sandbox). Mitigated and tracked: SR-04 (Capstone advisory). Accepted and
+  tracked: SR-06 (unpack sandbox maps to root when Rollover runs as root), SR-07 (plain
+  workers without bubblewrap). Informational: SR-08..SR-10.
+- **Fuzzing**: one-hour runs of the five targets that had none (`loader_config`,
+  `image_facts`, `confirm_logs`, `heur_scan`, `dwarf_summary`): no crash (table below).
+  Every target has now had a one-hour run.
+- **Release builds** ([RELEASING.md](RELEASING.md), decision D13): `tools/release.py`
+  builds static musl binaries for x86-64 (static-pie) and AArch64 (static) with pinned
+  Rust 1.97.0 and Bootlin musl toolchains (SHA-256 equal to Bootlin's published values),
+  remapped paths and `SOURCE_DATE_EPOCH`; `--verify` builds twice from scratch and
+  compares; output: archives, bare binaries, `SHA256SUMS`, `provenance.json`. The clock
+  shim inside is built as a glibc object for the target architecture.
+- **Profiling and performance** (section below).
+- **Documentation**: manual page [rollover.1](rollover.1) (a test checks that it names
+  every option of every command and the version), [USER-GUIDE.md](USER-GUIDE.md),
+  [RELEASING.md](RELEASING.md), [SECURITY-REVIEW.md](SECURITY-REVIEW.md), README (status,
+  install, quick start, real example output, safety, limitations), ARCHITECTURE (status,
+  11, 14.2, D12, D13), THREAT-MODEL (T1, T9, T10, T12, T16 at v1.0), RESEARCH (items
+  4-6), RULES and rule reference (RO-UTMP-001 future work), CHANGELOG.
+- **Research items** (RESEARCH.md 12): item 4 answered except ntpclient (lwIP SNTP >= 2.0
+  and ntpdate/sntp handle the NTP era); item 5 answered for glibc (>= 2.28 reads the
+  64-bit TZif block on every ABI) and uClibc-ng 1.0.50 (reads only the TZ string, from
+  the footer of version 2+ files: slim files work), open for musl; item 6 answered
+  (glibc utmp/lastlog seconds `int32_t` up to 2.39, `__uint32_t` from 2.40 on the
+  `__WORDSIZE_TIME64_COMPAT32` ABIs). ntpclient and musl's sources were not reachable
+  from this environment.
+- `HeurFacts` deserialises with defaults for omitted fields (needed by the worker
+  protocol); the JSON Schema shows the defaults.
+
+### Version decision: 1.0.0
+
+1.0.0-rc.1 named four conditions for 1.0.0. Owner decision of 2026-12-14: release
+1.0.0. How each condition was met or accepted:
+
+| # | Condition (rc.1) | Outcome for 1.0.0 |
+|---|---|---|
+| 1 | External security review, or the owner's acceptance of the internal one | **Accepted**: the owner accepts the internal review (SECURITY-REVIEW.md, section 7). An external review stays recommended (future work 2). |
+| 2 | Capstone >= 5.0.7, or acceptance of the contained advisory | **Accepted**: checked 2026-12-14, the newest `capstone-sys` is still 0.18.0 (Capstone 5.0.6); upstream has tagged 5.0.7-5.0.9 but no `capstone-sys` release bundles them. The owner accepts the advisory as contained by the sandboxed heuristic workers (SR-04, SR-04a). |
+| 3 | One real OpenWrt pair through `corpus/openwrt.py` | **Met**: 21.02.7 vs 22.03.5 `armvirt/32`, checksums verified, all M3 checks pass after two analysis fixes and the watchdog fix (section "Real firmware"). The optional Debian 12 vs 13 armhf scan was not done: `deb.debian.org` is refused by this environment's network policy (HTTP 403 from the proxy), so `mmdebstrap` could not fetch the archive. |
+| 4 | A hosted CI run | **Pending, released anyway**: checked once on 2026-12-14. The push to `main` at 08:07 UTC (run 49241142857) and a `workflow_dispatch` of `ci.yml` on `v1.0.0` (run 49247128621) were both refused with "The job was not started because recent account payments have failed or your spending limit needs to be increased". Hosted CI stays pending on the owner's billing fix; every CI job was run locally (table below) and the owner chose to release anyway. **Resolved after the release**: hosted CI green since run 49294607918 on 2026-12-14 ("Release 1.0.0" above). |
+
+### Local CI results before the release
+
+GitHub Actions cannot start jobs (account billing): checked once for this release on
+2026-12-14 (runs 49241142857 on `main` and 49247128621, a `workflow_dispatch` on
+`v1.0.0`; both refused before any job started). Hosted CI stays pending on the owner's
+billing fix; the owner chose to release anyway. Every job of `.github/workflows/ci.yml`
+was run locally on 2026-12-14 on the `v1.0.0` branch (1.0.0 version commit plus docs), in
+a fresh Ubuntu 24.04 container running as root, 4 CPUs, Rust 1.97.0 stable, 1.85 and
+nightly, `RUSTFLAGS=-D warnings`, all 18 toolchains built (not only the CI subset),
+unblob 26.11.26 in a virtual environment, bubblewrap and qemu-user from Ubuntu.
+
+| CI job | Command(s) | Result |
+|---|---|---|
+| fmt | `cargo fmt --all --check` | pass |
+| clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` | pass |
+| test | `cargo test --workspace --locked`; `cargo run --locked -p rollover-cli -- --version`; `python3 tools/check-deps.py` | pass: 183 tests, 0 failed; `rollover 1.0.0`; dependency rules ok (12 crates) |
+| msrv | `cargo +1.85 check --workspace --all-targets --locked` | pass |
+| deny | `cargo deny --locked check advisories bans licenses sources` (0.22.3) | pass (duplicate-version warnings for `syn`, `winnow`) |
+| audit | `cargo audit --deny warnings` (0.23.0, 1,641 advisories) | pass, 92 crates (Capstone's C advisories are outside RustSec: SECURITY-REVIEW SR-04, SR-04a, section 7) |
+| corpus | `gen-expected.py --check`; `fetch-toolchains.py` (all 18); `build.py` (all); `verify.py`; release build; `evaluate.py`; `cargo test -p rollover-elf --test corpus` | pass: 1,900 objects, 0 mismatches; precision and recall 1.0 for every class; M1/M2 criteria 7/7; corpus test ok |
+| unpack | `ROLLOVER_REQUIRE_SANDBOX=1 ROLLOVER_REQUIRE_UNBLOB=1 cargo test --locked -p rollover-sandbox -p rollover-image -p rollover-unpack -p rollover-cli`; `corpus/firmware.py`; `corpus/evaluate-firmware.py`; additionally `corpus/openwrt.py --require` | pass: 79 tests, none skipped; M3 criteria met on the synthetic and the real OpenWrt pair; 20,200-entry SquashFS stopped at 5,157-5,967 entries in 12 runs (limit 5,000, tolerance 7,500) |
+| confirm | shim with `-Wall -Wextra -Werror`; `ROLLOVER_REQUIRE_SANDBOX=1 cargo test --locked -p rollover-sandbox -p rollover-emu -p rollover-cli`; `fetch-busybox.py`; `evaluate-dynamic.py`; `spike/run.py` | pass: 62 tests; 92 probe results, 0 mismatches, evidence merge ok; spike 48 runs |
+| heuristics | `corpus/heur/build.py`; `fetch-timeclients.py`; `cargo test -p rollover-heur -p rollover-elf -p rollover-analysis`; release build; `corpus/evaluate-heuristics.py` (all toolchains) | pass: 61 tests; A: time32 precision 1.00 (50/50), unknown rate 0.504; B: no regression; C: 3/3; D: 12/12, 0/8 false positives, 0 on 288 Tier 1 objects; E: 7/7; G: 8/8 |
+| kb-reproducible | `tools/kbgen.py -o OUT` + diff; `tools/sysgen.py -o OUT` + diff | pass (both identical) |
+| perf | `synth-tree`; `rollover scan TREE --jobs 4 --format json --fail-on never` | pass: 2,380-2,679 ms in three runs (limit 10,000) with the default sandboxed workers |
+| fuzz | `cargo +nightly fuzz run -O T -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10` for all 8 targets | pass, no crash: elf_facts 1.48 M runs, dynamic_segment 2.39 M, saferoot_resolver 2.21 M, loader_config 0.75 M, image_facts 1.59 M, confirm_logs 1.74 M, heur_scan 0.37 M, dwarf_summary 3.58 M; the one-hour runs are in "Fuzzing" above (Capstone unchanged since then) |
+| (release, not a CI job) | `python3 tools/release.py --verify` | not run in this session (owner step, RELEASING.md step 6); the owner ran it afterwards on `bacecf5` for the published release |
+
+The host clock (`date -u`) was unchanged after every batch; all guest execution went
+through `rollover confirm` or a bubblewrap sandbox without capabilities.

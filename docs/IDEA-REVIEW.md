@@ -6,6 +6,11 @@ under QEMU with the clock past 2038, and add NTP/GPS checks. Research (see
 [RESEARCH.md](RESEARCH.md)) confirms the gap but shows several claims are wrong,
 incomplete or unsafe. Each item below lists the problem and the design response.
 
+Status: this review predates the implementation and is kept as written. v1, v2 and v3
+are the scope stages of [ARCHITECTURE.md](ARCHITECTURE.md) section 1, delivered over
+releases 0.1 to 0.5; all three are part of 1.0.0. The one response not built yet is
+the `utmp` check (RO-UTMP-001, future work in [STATUS.md](STATUS.md)).
+
 ## A. Classification claims
 
 | # | Original claim | What is actually true | Design response |

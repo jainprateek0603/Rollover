@@ -14,18 +14,38 @@ Contents: 1 Install, 2 Quick start, 3 Inputs, 4 Reading a report, 5 Firmware ima
 
 ## 1. Install
 
-**Release binary** (Linux x86-64 or AArch64, statically linked, no dependencies for
-static analysis):
+**Install script** (Linux x86-64 or AArch64): downloads the release archive and
+`SHA256SUMS` from GitHub, verifies the checksum and installs `rollover` to
+`~/.local/bin`, without sudo:
 
 ```
-tar xzf rollover-<version>-x86_64-unknown-linux-musl.tar.gz
+curl -fsSL https://raw.githubusercontent.com/jainprateek0603/Rollover/main/install.sh | sh
+```
+
+`ROLLOVER_VERSION=1.0.0` pins a version (default: the latest release) and
+`ROLLOVER_INSTALL_DIR=/usr/local/bin` picks another destination (it must be writable;
+the script never calls sudo).
+
+**Release archive** (Linux x86-64 or AArch64, statically linked, no dependencies for
+static analysis), from the
+[releases page](https://github.com/jainprateek0603/Rollover/releases):
+
+```
 sha256sum -c SHA256SUMS --ignore-missing     # checksums published with the release
+tar xzf rollover-<version>-x86_64-unknown-linux-musl.tar.gz
 sudo install -m 755 rollover-<version>-x86_64-unknown-linux-musl/rollover /usr/local/bin/
 sudo install -m 644 rollover-<version>-x86_64-unknown-linux-musl/rollover.1 /usr/local/share/man/man1/
 ```
 
 `provenance.json` next to the archives records the commit, the compilers and the exact
 build command; [RELEASING.md](RELEASING.md) explains how to rebuild the same bytes.
+
+**Cargo** (once `rollover` is on crates.io; the 1.0.0 crates are being published): needs
+Rust 1.85 or later and a C compiler (for Capstone and the clock shim of `confirm`):
+
+```
+cargo install rollover --locked
+```
 
 **From source**: Rust 1.85 or later and a C compiler (for Capstone and the clock shim of
 `confirm`):

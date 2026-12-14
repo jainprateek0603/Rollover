@@ -1,7 +1,8 @@
 # Threat model
 
-Rollover processes firmware from vendors it does not trust and, in v2, executes code taken
-from it. This document lists what must be protected, from whom, and how.
+Rollover processes firmware from vendors it does not trust and, in `rollover confirm`
+(since v0.4), executes code taken from it. This document lists what must be protected,
+from whom, and how.
 
 ## Assets
 1. The analyst's machine: files, credentials, network position.
@@ -11,14 +12,14 @@ from it. This document lists what must be protected, from whom, and how.
 
 ## Adversary
 A crafted firmware image or root file system: malformed binaries, hostile file names,
-symlink tricks, archive bombs, and (v2) programs that try to escape when run. Assume the
-author knows Rollover's source code.
+symlink tricks, archive bombs, and (with `confirm`) programs that try to escape when run.
+Assume the author knows Rollover's source code.
 
 ## Trust boundaries
 ```
 [ input bytes ] --(B1: parsing)--> [ Rollover process ] --(B2: report)--> [ browser / CI ]
                                         |
-                       (B3: v2 extraction / execution in sandbox)
+                       (B3: extraction / execution in sandbox)
                                         v
                                [ unblob, qemu-user, firmware code ]
 ```

@@ -1,6 +1,8 @@
 # Delivery plan
 
-**Status: complete.** All milestones M0-M6 shipped with release 1.0.0 (see `CHANGELOG.md`).
+**Status: complete.** All milestones M0-M6 shipped with release 1.0.0 on 2026-12-14
+(see `CHANGELOG.md` and `docs/STATUS.md`). This plan is kept as the record of how the
+work was organised.
 
 Each milestone ships something usable on its own. Effort is in focused person-weeks for
 one developer; calendar time depends on availability.
@@ -158,9 +160,8 @@ Metrics per run: precision and recall per time-ABI class, unknown rate, runtime,
 None open. Decided: licence MIT OR Apache-2.0 (ARCHITECTURE D10), repository public; sandbox
 bubblewrap plus `prlimit` (ARCHITECTURE D7, 13.1); Linux and macOS for static analysis.
 
-Crate name: `rollover` was unregistered on crates.io on 2026-12-09. The crates are
-`publish = false`; reserve the name if and when the owner decides to publish
-(`docs/RELEASING.md` step 9).
+crates.io: decided to publish. The twelve crates (binary package `rollover`) are being
+published at version 1.0.0 (`docs/RELEASING.md` section 5).
 
 ## Definition of done (every feature)
 Code, unit tests, corpus expectations, rule documentation with sources, KB entries with

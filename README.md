@@ -56,10 +56,12 @@ curl -LO https://github.com/jainprateek0603/Rollover/releases/download/v1.0.0/ro
   && sudo install -m 755 rollover-1.0.0-x86_64-unknown-linux-musl/rollover /usr/local/bin/
 ```
 
-**Cargo** (coming soon - the crates are prepared but not yet on crates.io):
+**Cargo** (coming soon: the twelve crates are being published to crates.io, `rollover`
+itself last; until it appears there, use one of the options above). Needs a C compiler
+for Capstone and the clock shim:
 
 ```sh
-cargo install rollover
+cargo install rollover --locked
 ```
 
 **From source**: Rust 1.85 or later and a C compiler (Capstone and the clock shim):
@@ -101,16 +103,17 @@ counters roll over:
 | GPS week number (10-bit) rolls over | 2038-11-21 00:00:00 GPS time |
 | Unsigned 32-bit seconds overflow | 2106-02-07 06:28:15 |
 
-> **Status: 1.0.0 (milestone M6, release).** Every planned feature is built: scans of
-> firmware images (unpacked with unblob in a bubblewrap sandbox), root file systems and
-> single ELF files; C library and ABI detection, per-object time ABI, the dynamic linking
-> graph with mixed-ABI findings, kernel, file systems, time-zone data and known-bad
-> components; heuristics for static binaries, run in sandboxed worker processes; dynamic
-> confirmation under QEMU with a shifted clock; JSON, HTML, text and SARIF reports,
-> suppressions and report diffs. Verified on real OpenWrt 21.02.7 and 22.03.5 images
-> (armvirt/32). The security review was done by the project, not externally, and the
-> bundled Capstone has an advisory that is contained (sandboxed workers) but not fixed
-> ([docs/STATUS.md](docs/STATUS.md) lists what is verified and what is not).
+> **Status: 1.0.0, released 2026-12-14** (milestone M6). Every planned feature is built:
+> scans of firmware images (unpacked with unblob in a bubblewrap sandbox), root file
+> systems and single ELF files; C library and ABI detection, per-object time ABI, the
+> dynamic linking graph with mixed-ABI findings, kernel, file systems, time-zone data and
+> known-bad components; heuristics for static binaries, run in sandboxed worker
+> processes; dynamic confirmation under QEMU with a shifted clock; JSON, HTML, text and
+> SARIF reports, suppressions and report diffs. Verified on real OpenWrt 21.02.7 and
+> 22.03.5 images (armvirt/32). The security review was done by the project, not
+> externally, and the bundled Capstone has an advisory that is contained (sandboxed
+> workers) but not fixed ([docs/STATUS.md](docs/STATUS.md) lists what is verified and
+> what is not).
 
 ## Why
 
@@ -302,6 +305,7 @@ is local and offline. Details: [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md),
 | [data/](data/) | knowledge base: ABI table, generated glibc/musl symbol maps, system calls, version timeline |
 | [corpus/README.md](corpus/README.md) | test corpus: toolchains, probes, expected labels, evaluation |
 | [CHANGELOG.md](CHANGELOG.md) | changes per release |
+| [docs/releases/1.0.0.md](docs/releases/1.0.0.md) | release notes of 1.0.0, with the checksums of the release files |
 
 ## Contributing
 

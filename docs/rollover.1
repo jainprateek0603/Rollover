@@ -328,12 +328,15 @@ Unpacking and
 need
 .BR bwrap (1)
 (bubblewrap, with unprivileged user namespaces) and
-.BR prlimit (1).
+.BR prlimit (1);
+the heuristic workers of
+.B scan
+use them when available.
 The sandbox has no network, a minimal read\-only view of the host, uid 65534, no
-capabilities, resource limits and a wall\-clock limit;
+capabilities, resource limits, a wall\-clock limit and, on x86\-64 and AArch64 hosts, a
+seccomp deny\-list that includes every call that sets the host clock;
 .B confirm
-adds a seccomp deny\-list (including every call that sets the host clock) and a throwaway
-copy of the root.
+also runs on a throwaway copy of the root.
 .B rollover
 refuses to unpack or confirm when the sandbox cannot be created.
 .PP
