@@ -9,3 +9,11 @@
 .DS_Store
 __pycache__/
 /dist/
+/fuzz/coverage/
+shim/*.so
+*.pyc
+*~
+.idea/
+.vscode/
+*.orig
+*.rej

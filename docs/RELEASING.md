@@ -42,8 +42,8 @@ What is pinned, and where:
    SR-04.
 4. **Version.** `version` in `[workspace.package]` of `Cargo.toml`, `Cargo.lock`
    (`cargo update --workspace`), the `.TH` line of `docs/rollover.1`, `CHANGELOG.md`
-   (date the section), `README.md` status. `cargo run -p rollover-cli -- --version`
-   prints it.
+   (date the section), `README.md` status, and the release notes `docs/releases/<v>.md`.
+   `cargo run -p rollover-cli -- --version` prints it.
 5. **Knowledge base.** `python3 tools/kbgen.py -o /tmp/t.toml && diff data/time-symbols.toml /tmp/t.toml`
    and the same for `tools/sysgen.py`; `rollover kb verify`.
 6. **Build and verify**, from a clean checkout of the commit to be tagged:
@@ -68,8 +68,9 @@ What is pinned, and where:
    gh release create v<v> dist/* --title "Rollover <v>" --notes-file <notes>
    ```
 
-   The notes are the version's `CHANGELOG.md` section plus the content of
-   `dist/SHA256SUMS`. Attach `provenance.json`.
+   `<notes>` is `docs/releases/<v>.md`: the paste-ready release notes, written and
+   committed as part of the release preparation (step 4). They contain the version's
+   `CHANGELOG.md` section plus the content of `dist/SHA256SUMS`. Attach `provenance.json`.
 9. **crates.io** (optional, owner decision; PLAN.md "Open decisions"): the crates have
    `publish = false`. Publishing needs `publish = true`, crate metadata (description,
    keywords, readme) and publishing the workspace crates in dependency order.

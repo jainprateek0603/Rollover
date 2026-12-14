@@ -1,5 +1,7 @@
 # Delivery plan
 
+**Status: complete.** All milestones M0-M6 shipped with release 1.0.0 (see `CHANGELOG.md`).
+
 Each milestone ships something usable on its own. Effort is in focused person-weeks for
 one developer; calendar time depends on availability.
 
@@ -151,26 +153,14 @@ Metrics per run: precision and recall per time-ABI class, unknown rate, runtime,
 | R9 | Legal exposure from analysing vendor images | L | H | local-only, user guidance, no redistribution |
 | R10 | Single maintainer bandwidth | H | M | milestones independently useful; M1 alone answers the core question |
 
-## Working rules
-
-- **One milestone per session.** Each milestone (M0, M1, ...) starts in a fresh working
-  session from the latest `main`, on its own branch (`m0-foundations`, `m1-static-core`,
-  ...). A session works on one milestone only and ends by pushing its branch.
-- **Handoff note.** The last commit of a milestone updates `docs/STATUS.md`: what was done,
-  acceptance criteria met or not, open issues, the exact next step. The next session
-  starts by reading `docs/STATUS.md`, `docs/PLAN.md` and `docs/ARCHITECTURE.md`.
-- **Merge before the next milestone.** A milestone branch is merged into `main` before the
-  next session starts.
-
-Decided: licence MIT OR Apache-2.0 (D10); repository public.
-
 ## Open decisions
 
-| Decision | Options | Needed by |
-|---|---|---|
-| Crate name | `rollover` was unregistered on crates.io on 2026-12-09; reserve when publishing (v0.1 is not published: `publish = false`) | first publication |
-| Sandbox dependency | decided in M3: bubblewrap plus `prlimit` (ARCHITECTURE D7, 13.1) | - |
-| Platforms | Linux + macOS for static analysis: decided in M1; the code uses only Unix APIs (`std::os::unix`, `rustix`), CI tests Linux | - |
+None open. Decided: licence MIT OR Apache-2.0 (ARCHITECTURE D10), repository public; sandbox
+bubblewrap plus `prlimit` (ARCHITECTURE D7, 13.1); Linux and macOS for static analysis.
+
+Crate name: `rollover` was unregistered on crates.io on 2026-12-09. The crates are
+`publish = false`; reserve the name if and when the owner decides to publish
+(`docs/RELEASING.md` step 9).
 
 ## Definition of done (every feature)
 Code, unit tests, corpus expectations, rule documentation with sources, KB entries with
