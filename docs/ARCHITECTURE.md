@@ -553,9 +553,10 @@ Results attach to the matching findings as `Dynamic` evidence.
   read-only; the input image bound read-only at `/in/image`; the work directory bound
   writable at `/out`. Inside, `prlimit` sets `RLIMIT_FSIZE`, `RLIMIT_NOFILE`,
   `RLIMIT_CPU`, `RLIMIT_AS` and `RLIMIT_NPROC` (the kernel exempts root from the last
-  one). A watchdog outside polls every 100 ms: wall-clock time, total size and entry
-  count of the work directory; it kills bubblewrap when a limit is passed (the PID
-  namespace dies with it). Defaults: 600 s, 4 GiB, 200,000 entries, 1 GiB per file,
+  one). A watchdog outside measures wall-clock time, total size and entry count of the
+  work directory, every 2-100 ms (more often while a measurement is cheap or the output
+  grows fast toward a limit; since 1.0.0); it kills bubblewrap when a limit is passed
+  (the PID namespace dies with it). Defaults: 600 s, 4 GiB, 200,000 entries, 1 GiB per file,
   600 CPU s and 4 GiB address space per process, 1,024 open files, 256 processes,
   512 MiB `/tmp`. `Sandbox::new` runs `true` in a sandbox first and fails if that does
   not work; Rollover then refuses to unpack (exit status 3). The unpack sandbox has no

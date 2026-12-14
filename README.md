@@ -13,16 +13,15 @@ needing source code:
 | GPS week number (10-bit) rolls over | 2038-11-21 00:00:00 GPS time |
 | Unsigned 32-bit seconds overflow | 2106-02-07 06:28:15 |
 
-> **Status: 1.0.0-rc.1, release candidate for v1.0 (milestone M6).** Every planned
-> feature is built: scans of firmware images (unpacked with unblob in a bubblewrap
-> sandbox), root file systems and single ELF files; C library and ABI detection,
-> per-object time ABI, the dynamic linking graph with mixed-ABI findings, kernel, file
-> systems, time-zone data and known-bad components; heuristics for static binaries, run
-> in sandboxed worker processes; dynamic confirmation under QEMU with a shifted clock;
-> JSON, HTML, text and SARIF reports, suppressions and report diffs. It is a release
-> candidate rather than 1.0.0 because the security review was done by the project, not
-> externally, the bundled Capstone has an advisory that is contained but not fixed, and
-> real OpenWrt images could not be tested
+> **Status: 1.0.0 (milestone M6, release).** Every planned feature is built: scans of
+> firmware images (unpacked with unblob in a bubblewrap sandbox), root file systems and
+> single ELF files; C library and ABI detection, per-object time ABI, the dynamic linking
+> graph with mixed-ABI findings, kernel, file systems, time-zone data and known-bad
+> components; heuristics for static binaries, run in sandboxed worker processes; dynamic
+> confirmation under QEMU with a shifted clock; JSON, HTML, text and SARIF reports,
+> suppressions and report diffs. Verified on real OpenWrt 21.02.7 and 22.03.5 images
+> (armvirt/32). The security review was done by the project, not externally, and the
+> bundled Capstone has an advisory that is contained (sandboxed workers) but not fixed
 > ([docs/STATUS.md](docs/STATUS.md) lists what is verified and what is not).
 
 ## Why
@@ -72,7 +71,7 @@ toolchain - synthetic, but scanned end to end as an image:
 
 ```
 $ rollover scan openwrt-like-21.02.bin
-Rollover 1.0.0-rc.1 report for openwrt-like-21.02.bin
+Rollover 1.0.0 report for openwrt-like-21.02.bin
 Knowledge base 2026.12.3 (b6e0491b7ff4)
 
 System

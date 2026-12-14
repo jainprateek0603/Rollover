@@ -54,7 +54,7 @@ author knows Rollover's source code.
 | Host view | read-only: `/usr`, `/bin`, `/sbin`, `/lib*` (symlinks recreated), `/etc/ld.so.cache`, `/etc/alternatives`, the unblob installation, the input image at `/in/image`; nothing else of `/etc`, no home directories; fresh `/proc`, minimal `/dev`; the sandbox root read-only |
 | Writable | the work directory (`/out`) and a private `/tmp` tmpfs (512 MiB) |
 | Limits per process | `RLIMIT_FSIZE` 1 GiB, `RLIMIT_CPU` 600 s, `RLIMIT_AS` 4 GiB, `RLIMIT_NOFILE` 1,024, `RLIMIT_NPROC` 256 (not applied by the kernel when Rollover runs as root) |
-| Limits per run | wall clock 600 s, output 4 GiB, 200,000 entries; polled every 100 ms, so a fast writer can overshoot by one interval's output |
+| Limits per run | wall clock 600 s, output 4 GiB, 200,000 entries; polled every 2-100 ms (adaptive since 1.0.0), so a fast writer can overshoot by what it writes between two measurements (measured: at most 19 % over a limit of 5,000 entries) |
 | Environment | cleared; `PATH`, `HOME=/tmp`, `TMPDIR=/tmp`, `LANG=C.UTF-8`, `TZ=UTC` |
 | System calls | the seccomp deny-list of the execution sandbox (below) on x86-64 and AArch64 hosts (since v1.0); no filter on other hosts |
 

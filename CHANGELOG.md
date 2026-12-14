@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.0.0 - 2026-12-14 (milestone M6, release)
+
+- **Verified on real firmware**: `corpus/openwrt.py --require` on the OpenWrt 21.02.7 and
+  22.03.5 `armvirt/32` root file system images (SHA-256 checked against the release
+  `sha256sums`) meets the M3 acceptance criteria: 21.02.7 is a musl userland without
+  time64 (RO-LIB-001, 55 time32 objects, 0 time64), 22.03.5 a time64 musl userland (0
+  time32, 59 time64), and `rollover diff` lists 46 objects whose time ABI changed.
+- **Fix: start-up wrappers are no longer C libraries.** A library that needs a C library
+  is never reported as one; OpenWrt 22.03's procd `libpreload-seccomp.so` and
+  `libpreload-trace.so` (which define `__libc_start_main` and `__uClibc_main`) were
+  reported as two uClibc-ng instances.
+- **Fix: musl's legacy `dlsym` in time64 builds.** On musl, a legacy `dlsym` import next
+  to time64 imports no longer makes an object `mixed` (RO-ABI-006, RO-ABI-007): musl's
+  `<dlfcn.h>` redirects `dlsym` only when an earlier header set `_REDIR_TIME64`
+  (RESEARCH.md 2.2). OpenWrt 22.03's `rpcd` and `uhttpd` are now `time64`. A `dlsym`
+  lookup of a legacy time name is still RO-ABI-010.
+- **Fix: the unpack watchdog overshoot is bounded.** The sandbox watchdog measured the
+  output every 100 ms, so a fast extractor could write far past the entry limit (up to
+  12,846 entries for a limit of 5,000 on the 20,200-entry SquashFS bomb). It now polls
+  every 2-100 ms, depending on the cost of a measurement and the growth rate toward the
+  limit: 5,157-5,967 entries in ten runs. `corpus/evaluate-firmware.py` allows 1.5 times
+  the entry limit (was twice).
+- Release decisions (docs/STATUS.md "Version decision"): the owner accepts the internal
+  security review (docs/SECURITY-REVIEW.md) and the contained Capstone advisory (SR-04,
+  SR-04a; no `capstone-sys` release bundles Capstone >= 5.0.7) for 1.0.0; hosted CI is
+  pending the owner's GitHub billing fix, every CI job was run locally.
+
 ## 1.0.0-rc.1 - 2026-12-12 (milestone M6, release candidate)
 
 - **Heuristic stage in worker processes by default** (THREAT-MODEL T16, decision D12):

@@ -73,11 +73,11 @@ analysed once. Files larger than `--max-file-size` (default 256 MiB) are listed 
 ## 4. Reading a report
 
 Example: an image in the OpenWrt layout built by `corpus/firmware.py` from the test
-corpus (musl 1.1.24, ARMv7), scanned by 1.0.0-rc.1:
+corpus (musl 1.1.24, ARMv7), scanned by 1.0.0:
 
 ```
 $ rollover scan openwrt-like-21.02.bin
-Rollover 1.0.0-rc.1 report for openwrt-like-21.02.bin
+Rollover 1.0.0 report for openwrt-like-21.02.bin
 Knowledge base 2026.12.3 (b6e0491b7ff4)
 
 System
