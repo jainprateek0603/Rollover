@@ -8,8 +8,8 @@ unchanged.
 - **crates.io packaging**: the binary package is now called `rollover` (was
   `rollover-cli`; the binary name is unchanged): `cargo build -p rollover`,
   `cargo run -p rollover`. Every crate has crates.io metadata and
-  `cargo publish --workspace --dry-run` passes; the 1.0.0 crates are being published so
-  that `cargo install rollover` works (docs/RELEASING.md section 5).
+  `cargo publish --workspace --dry-run` passes. All twelve 1.0.0 crates are published on
+  crates.io, so `cargo install rollover --locked` works (docs/RELEASING.md section 5).
 - The knowledge base and the clock shim are linked into their crates
   (`crates/rollover-kb/data/`, `crates/rollover-emu/shim/`) so that the packaged crates
   are self-contained.

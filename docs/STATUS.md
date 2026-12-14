@@ -39,11 +39,10 @@ in a seccomp sandbox, JSON/HTML/text/SARIF reports, suppressions and report diff
 - **Install script**: `install.sh` (README "Install") downloads the release archive and
   `SHA256SUMS`, verifies the checksum and installs the binary; checked against the
   published release on x86-64.
-- **crates.io**: the twelve crates are being published in dependency order, `rollover`
-  (the binary package) last; crates.io accepts only about one new crate every ten minutes
-  after a first burst, so this takes a while. `cargo install rollover` works once
-  `rollover` 1.0.0 is listed at <https://crates.io/crates/rollover>
-  ([RELEASING.md](RELEASING.md) section 5).
+- **crates.io**: all twelve crates are published at 1.0.0 (2026-12-14, `rollover` last at
+  14:39 UTC; crates.io's new-crate rate limit spread the upload over about 75 minutes).
+  `cargo install rollover --locked` was checked in a clean `CARGO_HOME`: it builds and
+  installs `rollover 1.0.0` <https://crates.io/crates/rollover>.
 
 ## Measured results
 
@@ -178,10 +177,7 @@ capability comes from the `__clock_gettime64` export and is right on both images
 
 ## Next steps
 
-1. Finish the crates.io publication, then check `cargo install rollover --locked` in a
-   clean container and add the crates.io badge to the README (RELEASING.md section 5,
-   "After publishing").
-2. The future work above, in roughly that order; contributions are welcome
+1. The future work above, in roughly that order; contributions are welcome
    ([good-first-issues.md](good-first-issues.md)).
 
 ## History

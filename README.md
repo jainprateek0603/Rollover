@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/jainprateek0603/Rollover/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jainprateek0603/Rollover/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/jainprateek0603/Rollover?sort=semver)](https://github.com/jainprateek0603/Rollover/releases/latest)
+[![crates.io](https://img.shields.io/crates/v/rollover)](https://crates.io/crates/rollover)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#licence)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange)](Cargo.toml)
 
@@ -56,9 +57,8 @@ curl -LO https://github.com/jainprateek0603/Rollover/releases/download/v1.0.0/ro
   && sudo install -m 755 rollover-1.0.0-x86_64-unknown-linux-musl/rollover /usr/local/bin/
 ```
 
-**Cargo** (coming soon: the twelve crates are being published to crates.io, `rollover`
-itself last; until it appears there, use one of the options above). Needs a C compiler
-for Capstone and the clock shim:
+**Cargo** ([crates.io](https://crates.io/crates/rollover); needs Rust 1.85 or later and a
+C compiler for Capstone and the clock shim):
 
 ```sh
 cargo install rollover --locked

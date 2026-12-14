@@ -40,8 +40,8 @@ sudo install -m 644 rollover-<version>-x86_64-unknown-linux-musl/rollover.1 /usr
 `provenance.json` next to the archives records the commit, the compilers and the exact
 build command; [RELEASING.md](RELEASING.md) explains how to rebuild the same bytes.
 
-**Cargo** (once `rollover` is on crates.io; the 1.0.0 crates are being published): needs
-Rust 1.85 or later and a C compiler (for Capstone and the clock shim of `confirm`):
+**Cargo** ([crates.io](https://crates.io/crates/rollover)): needs Rust 1.85 or later and a
+C compiler (for Capstone and the clock shim of `confirm`):
 
 ```
 cargo install rollover --locked
