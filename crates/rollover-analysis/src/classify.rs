@@ -497,6 +497,13 @@ pub fn classify(
                     });
                 }
             }
+            // musl's <dlfcn.h> redirects dlsym only when an earlier header defined
+            // _REDIR_TIME64, so a time64 build can import the legacy dlsym (RESEARCH.md
+            // 2.2; OpenWrt 22.03's rpcd and uhttpd). With other time64 imports present it
+            // says nothing about time_t; a dlsym lookup of a legacy time name is RO-ABI-010.
+            if mode == TimeMode::Redirect && !time64.is_empty() {
+                legacy.retain(|t| t.name.as_bytes() != b"dlsym");
+            }
             let has_string = |s: &str| f.strings.iter().any(|h| h.text == s);
             // Guarded fallback (Rust std): legacy clock_gettime with a run-time lookup of
             // __clock_gettime64 counts as time64 if the C library has that symbol.

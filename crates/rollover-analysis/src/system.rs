@@ -91,9 +91,22 @@ fn uclibc_version(o: &Object) -> (Option<Version>, Option<String>) {
     (None, None)
 }
 
+/// Sonames of C libraries. A library that needs one of them is not a C library itself.
+const LIBC_SONAMES: [&[u8]; 4] = [b"libc.so", b"libc.so.0", b"libc.so.1", b"libc.so.6"];
+
 /// Which C library a library file is, if it is one.
+///
+/// A library that depends on a C library is never one, whatever it exports: wrappers such
+/// as OpenWrt procd's `libpreload-seccomp.so` define `__libc_start_main` and
+/// `__uClibc_main` to hook program start-up and need musl's `libc.so`.
 pub fn library_family(f: &ElfFacts) -> Option<LibcFamily> {
     if !matches!(f.kind, ElfKind::SharedLibrary | ElfKind::PieExecutable) {
+        return None;
+    }
+    if f.needed.iter().any(|n| {
+        let n = n.as_bytes();
+        LIBC_SONAMES.contains(&n) || (n.starts_with(b"libc.musl-") && n.ends_with(b".so.1"))
+    }) {
         return None;
     }
     if exports(f, b"__uClibc_main") {

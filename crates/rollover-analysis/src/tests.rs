@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use rollover_elf::synth::{SynthElf, SynthImport};
 use rollover_kb::Kb;
-use rollover_model::{LinkSource, ObjectReport, PathText, Report, Status, TimeAbi};
+use rollover_model::{LibcFamily, LinkSource, ObjectReport, PathText, Report, Status, TimeAbi};
 
 use super::*;
 
@@ -591,6 +591,123 @@ fn search_order_rpath_runpath_and_ld_so_conf() {
 }
 
 #[test]
+fn start_up_wrappers_are_not_c_libraries() {
+    // OpenWrt 22.03's procd ships lib/libpreload-seccomp.so and lib/libpreload-trace.so:
+    // LD_PRELOAD libraries that define __libc_start_main and __uClibc_main to hook program
+    // start-up, and need musl's libc.so. Before 1.0.0 each was reported as a uClibc-ng
+    // C library instance.
+    let t = Tree::new("preload");
+    let libc = SynthElf {
+        interp: None,
+        needed: vec![],
+        flags_1: 0,
+        exports: vec![
+            (b"__libc_start_main".to_vec(), None),
+            (b"__clock_gettime64".to_vec(), None),
+        ],
+        ..SynthElf::default()
+    }
+    .build();
+    let wrapper = |name: &str| {
+        SynthElf {
+            interp: None,
+            needed: vec![b"libubox.so".to_vec(), b"libc.so".to_vec()],
+            flags_1: 0,
+            soname: Some(name.as_bytes().to_vec()),
+            exports: vec![
+                (b"__libc_start_main".to_vec(), None),
+                (b"__uClibc_main".to_vec(), None),
+            ],
+            ..SynthElf::default()
+        }
+        .build()
+    };
+    let p = SynthElf {
+        interp: Some(b"/lib/ld-musl-armhf.so.1".to_vec()),
+        needed: vec![b"libc.so".to_vec()],
+        imports: vec![plain("__clock_gettime64")],
+        ..SynthElf::default()
+    }
+    .build();
+    t.put("lib/libc.so", &libc)
+        .link("lib/ld-musl-armhf.so.1", "libc.so")
+        .put(
+            "lib/libpreload-seccomp.so",
+            &wrapper("libpreload-seccomp.so"),
+        )
+        .put("lib/libpreload-trace.so", &wrapper("libpreload-trace.so"))
+        .put("sbin/procd", &p);
+    let r = t.scan();
+    let libcs: Vec<_> = r
+        .system
+        .libc
+        .iter()
+        .map(|l| (l.family, l.path.as_ref().map(|p| p.text.as_str())))
+        .collect();
+    assert_eq!(libcs, [(LibcFamily::Musl, Some("lib/libc.so"))]);
+    assert_eq!(obj(&r, "sbin/procd").time_abi, TimeAbi::Time64);
+}
+
+#[test]
+fn musl_legacy_dlsym_in_a_time64_build() {
+    // musl 1.2's <dlfcn.h> redirects dlsym only after another header set _REDIR_TIME64:
+    // OpenWrt 22.03's rpcd and uhttpd import the legacy dlsym next to __stat_time64 and
+    // __time64. Before 1.0.0 they were reported as mixed (RO-ABI-006 and RO-ABI-007).
+    let t = Tree::new("musl-dlsym");
+    let libc = SynthElf {
+        interp: None,
+        needed: vec![],
+        flags_1: 0,
+        exports: vec![
+            (b"__libc_start_main".to_vec(), None),
+            (b"__clock_gettime64".to_vec(), None),
+            (b"__time64".to_vec(), None),
+        ],
+        ..SynthElf::default()
+    }
+    .build();
+    let p = |imports: Vec<SynthImport>, rodata: &[u8]| {
+        SynthElf {
+            interp: Some(b"/lib/ld-musl-armhf.so.1".to_vec()),
+            needed: vec![b"libc.so".to_vec()],
+            imports,
+            rodata: rodata.to_vec(),
+            ..SynthElf::default()
+        }
+        .build()
+    };
+    t.put("lib/libc.so", &libc)
+        .link("lib/ld-musl-armhf.so.1", "libc.so")
+        .put(
+            "sbin/rpcd",
+            &p(
+                vec![plain("dlsym"), plain("__stat_time64")],
+                b"rpc_plugin\0",
+            ),
+        )
+        .put(
+            "bin/lookup",
+            &p(vec![plain("dlsym"), plain("__time64")], b"clock_gettime\0"),
+        )
+        .put("bin/onlydlsym", &p(vec![plain("dlsym")], b""));
+    let r = t.scan();
+    let o = obj(&r, "sbin/rpcd");
+    assert_eq!(
+        (o.time_abi, o.status),
+        (TimeAbi::Time64, Status::NoIssueFound)
+    );
+    assert!(rules(o).is_empty(), "{:?}", rules(o));
+    // A legacy dlsym that looks up a legacy time name is still reported.
+    let o = obj(&r, "bin/lookup");
+    assert_eq!(o.time_abi, TimeAbi::Time64);
+    assert_eq!(rules(o), ["RO-ABI-010"]);
+    // Without time64 imports, the legacy dlsym still means a pre-1.2 build.
+    let o = obj(&r, "bin/onlydlsym");
+    assert_eq!(o.time_abi, TimeAbi::Time32);
+    assert_eq!(rules(o), ["RO-ABI-006"]);
+}
+
+#[test]
 fn musl_path_file_and_non_libc_providers() {
     let t = Tree::new("musl-path");
     let libc = SynthElf {
@@ -811,6 +928,9 @@ fn image_facts() -> ImageInfo {
 fn image_and_component_rules() {
     let t = Tree::new("image");
     let lib = SynthElf {
+        interp: None,
+        needed: vec![],
+        flags_1: 0,
         exports: vec![
             (b"__libc_start_main".to_vec(), None),
             (b"time".to_vec(), None),
@@ -964,7 +1084,7 @@ impl heuristics::Heuristics for FakeHeuristics {
         data: &[u8],
         _req: &rollover_model::HeurRequest,
     ) -> rollover_model::HeurFacts {
-        use rollover_model::{HeurFacts, LibcFamily, SyscallAbi, SyscallSite, TruncationHit};
+        use rollover_model::{HeurFacts, SyscallAbi, SyscallSite, TruncationHit};
         let has = |m: &[u8]| data.windows(m.len()).any(|w| w == m);
         let sc = |name: &str, number, abi| SyscallSite {
             name: name.into(),
