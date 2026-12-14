@@ -1,8 +1,9 @@
 # Status
 
-Last updated: 2026-12-12, release of **1.0.0-rc.1** (milestone M6 - Release (v1.0)).
-Version **1.0.0-rc.1**: every milestone M0-M6 is built; the version is a release
-candidate, not 1.0.0, for the reasons in "Version decision" below.
+Last updated: 2026-12-14, release of **1.0.0** (milestone M6 - Release (v1.0)).
+Version **1.0.0**: every milestone M0-M6 is built and the four conditions that kept
+1.0.0-rc.1 a release candidate are met or explicitly accepted by the owner ("Version
+decision" below).
 
 ## Project state at v1.0
 
@@ -13,7 +14,42 @@ dynamic linking graph with mixed-ABI findings, kernel version and configuration,
 systems, time-zone data, known-bad components, heuristics for static binaries (Capstone,
 in sandboxed worker processes), dynamic confirmation under qemu-user with a clock shim
 in a seccomp sandbox, JSON/HTML/text/SARIF reports, suppressions and report diffs.
-43 rules (42 built; RO-UTMP-001 is future work). 12 crates, 179 tests, 8 fuzz targets.
+43 rules (42 built; RO-UTMP-001 is future work). 12 crates, 183 tests, 8 fuzz targets.
+
+## Done for 1.0.0 (since 1.0.0-rc.1)
+
+- **Real OpenWrt images** (`corpus/openwrt.py --require`, section "Real firmware" below):
+  OpenWrt 21.02.7 and 22.03.5 `armvirt/32` root file systems downloaded from
+  downloads.openwrt.org, SHA-256 equal to the release `sha256sums`; the M3 acceptance
+  criteria hold on them. The script's URLs and target name were right and needed no
+  change.
+- **Fixes found on the real images**, each with a test that failed before:
+  - procd's `lib/libpreload-seccomp.so` and `lib/libpreload-trace.so` (22.03) define
+    `__libc_start_main` and `__uClibc_main` to hook start-up and were reported as two
+    uClibc-ng C library instances. A library that needs a C library is no longer one
+    (`start_up_wrappers_are_not_c_libraries`).
+  - `sbin/rpcd` and `usr/sbin/uhttpd` (22.03) import the legacy `dlsym` next to
+    `__stat_time64`/`__time64` (musl's `<dlfcn.h>` header-order quirk, RESEARCH.md 2.2)
+    and were reported as `mixed` with RO-ABI-006 and a Medium RO-ABI-007. On musl a
+    legacy `dlsym` next to time64 imports no longer counts as a 32-bit entry point; a
+    `dlsym` lookup of a legacy time name is still RO-ABI-010
+    (`musl_legacy_dlsym_in_a_time64_build`).
+- **Unpack watchdog overshoot bounded** (known limitation of rc.1; it also failed the M3
+  bomb check once on this machine: 10,364 entries for a limit of 5,000): the sandbox
+  watchdog polls every 2-100 ms instead of every 100 ms, depending on the cost of a
+  measurement and on how fast the output approaches a limit
+  (`rollover_sandbox::next_poll_interval`). 20,200-entry SquashFS bomb, ten runs:
+  5,157-5,967 entries (was up to 12,846). New sandbox test
+  `entry_limit_holds_against_a_fast_burst` (fails with the fixed interval);
+  `corpus/evaluate-firmware.py` now allows 1.5 times the entry limit instead of twice.
+- Version 1.0.0 (Cargo.toml/lock, manual page, README, CHANGELOG); SECURITY-REVIEW
+  section 7 records the owner's acceptance.
+- Decisions taken without the owner (recorded here): the script's default pair stays
+  21.02.7 vs 22.03.5 (the newest 22.03 is 22.03.7; 22.03.5 is what PLAN.md and the
+  synthetic pair model); the musl version string is not read for 1.0.0 (the time64
+  capability, which the rules use, is detected); Capstone is not vendored from upstream
+  5.0.9 sources (a C build change at release time, against keeping `capstone-sys`);
+  the Debian scan is left to future work because its mirror is refused here.
 
 ## Done in M6
 
@@ -59,28 +95,17 @@ in a seccomp sandbox, JSON/HTML/text/SARIF reports, suppressions and report diff
 - `HeurFacts` deserialises with defaults for omitted fields (needed by the worker
   protocol); the JSON Schema shows the defaults.
 
-## Version decision: 1.0.0-rc.1
+## Version decision: 1.0.0
 
-PLAN.md M6 lists profiling, man page and user guide, release builds with checksums and
-provenance, an external security review of parsers and sandbox, and resolving or
-documenting the research items. Not every v1.0 criterion is met:
+1.0.0-rc.1 named four conditions for 1.0.0. Owner decision of 2026-12-14: release
+1.0.0. How each condition was met or accepted:
 
-1. **The security review is internal**, not external (PLAN.md says "external"). It
-   found and fixed a High-severity host-file disclosure (SR-01), which argues for an
-   independent review before calling the sandbox code final.
-2. **A known Capstone advisory is contained, not fixed** (SR-04): no `capstone-sys`
-   release bundles Capstone 5.0.7 yet.
-3. **Tier 2 is untested**: the M3 acceptance criterion names real OpenWrt 21.02/22.03
-   images; `downloads.openwrt.org` is blocked here, so only the synthetic OpenWrt-like
-   pair was measured (as in M3-M5). No Debian/Ubuntu/Buildroot/Yocto/Android root file
-   systems of PLAN.md Tier 2 were scanned.
-4. **CI runs only locally**: GitHub Actions cannot start jobs (account billing); every
-   job was run locally (table below), but `main` has no green hosted run.
-
-Everything else on the M6 list is done. 1.0.0 needs: (1) an external review or the
-owner's explicit acceptance of the internal one, (2) Capstone >= 5.0.7 or acceptance of
-the contained advisory, (3) one real OpenWrt pair through `corpus/openwrt.py` (it skips
-when the host is unreachable), (4) a hosted CI run. Then follow RELEASING.md step 4.
+| # | Condition (rc.1) | Outcome for 1.0.0 |
+|---|---|---|
+| 1 | External security review, or the owner's acceptance of the internal one | **Accepted**: the owner accepts the internal review (SECURITY-REVIEW.md, section 7). An external review stays recommended (future work 2). |
+| 2 | Capstone >= 5.0.7, or acceptance of the contained advisory | **Accepted**: checked 2026-12-14, the newest `capstone-sys` is still 0.18.0 (Capstone 5.0.6); upstream has tagged 5.0.7-5.0.9 but no `capstone-sys` release bundles them. The owner accepts the advisory as contained by the sandboxed heuristic workers (SR-04, SR-04a). |
+| 3 | One real OpenWrt pair through `corpus/openwrt.py` | **Met**: 21.02.7 vs 22.03.5 `armvirt/32`, checksums verified, all M3 checks pass after two analysis fixes and the watchdog fix (section "Real firmware"). The optional Debian 12 vs 13 armhf scan was not done: `deb.debian.org` is refused by this environment's network policy (HTTP 403 from the proxy), so `mmdebstrap` could not fetch the archive. |
+| 4 | A hosted CI run | **Pending, released anyway**: checked once on 2026-12-14. The push to `main` at 08:07 UTC (run 49241142857) and a `workflow_dispatch` of `ci.yml` on `v1.0.0` (run 49247128621) were both refused with "The job was not started because recent account payments have failed or your spending limit needs to be increased". Hosted CI stays pending on the owner's billing fix; every CI job was run locally (table below) and the owner chose to release anyway. |
 
 ## Measured results
 
@@ -123,6 +148,33 @@ In parallel on 4 cores, 15:57-16:58 UTC, cargo-fuzz 0.13.2, `-rss_limit_mb=2048
 -timeout=10`. `elf_facts`, `dynamic_segment` and `saferoot_resolver` had their hour in
 M1. Details: SECURITY-REVIEW.md section 4.
 
+### Real firmware: OpenWrt 21.02.7 vs 22.03.5 (armvirt/32)
+
+`python3 corpus/openwrt.py --require` on 2026-12-14, release build of the 1.0.0 commit,
+default options (sandboxed unpack and heuristic workers):
+
+| | OpenWrt 21.02.7 | OpenWrt 22.03.5 |
+|---|---|---|
+| Image (`*-rootfs-squashfs.img.gz`) SHA-256, equal to the release `sha256sums` | `dbd2a5d0eca57eac26efc97e3700554398da55843b288ddbf4649ea03c5bee24` | `2b5e008f0dd63a0d3feb876424bdded73e983b788b59d8362329de60c3716fc6` |
+| Extraction | complete, one root (SquashFS 4.0) | complete, one root (SquashFS 4.0) |
+| C library | musl at `lib/libc.so`, no time64 entry points, 84 users | musl at `lib/libc.so`, time64, 90 users |
+| Kernel (from modules) | 5.4.238 | 5.10.176 |
+| Components | BusyBox 1.33.2, e2fsprogs 1.45.6 | BusyBox 1.35.0, e2fsprogs 1.46.5 |
+| ELF objects | 128: time32 55, none-observed 29, unknown 44 (43 kernel modules, `libc.so` itself) | 134: time64 59, none-observed 31, unknown 44 (same) |
+| Status | at risk 52, review 22, no issue 10, not analysable 44 | at risk 1, no issue 89, not analysable 44 |
+| System findings | RO-LIB-001 (high), RO-KRN-002, RO-BASE-001, RO-FS-003, RO-META-002 | RO-FS-003, RO-META-002 |
+| Remaining high finding | - | RO-NTP-001 on `bin/busybox` (BusyBox `ntpd` 1.35.0 assumes NTP era 0; correct) |
+
+`rollover diff`: 63 objects added, 57 removed, 46 changed time ABI, all of them time32
+-> time64 (among them `busybox`, `procd`, `netifd`, `dnsmasq`, `dropbear`, `uhttpd`,
+`rpcd`); findings 203 removed and 43 added; M3 checks 7/7 ok, the four extraction bombs
+inside limits. Scan times varied between 8.9 and 9.8 s per image over four runs. Before the fixes of this
+release the same run reported two phantom uClibc-ng instances and two `mixed` objects in
+22.03.5 (the upgrade checks passed anyway) and failed the bomb check (10,364 entries).
+The musl version is shown as unknown: musl's `libc.so` holds it only as a bare string
+(`1.1.24`, `1.2.3`), which the needle-based string scan does not collect; the time64
+capability comes from the `__clock_gettime64` export and is right on both images.
+
 ### Corpus results (unchanged from M5)
 
 | Evaluation | Result |
@@ -135,29 +187,31 @@ M1. Details: SECURITY-REVIEW.md section 4.
 
 ## Local CI results
 
-GitHub Actions cannot start jobs (account billing; not retried). Every job of
-`.github/workflows/ci.yml` was run locally again for the release on 2026-12-12, on
-`main` 20527af plus the release-preparation commit, in a fresh Ubuntu 24.04 container
-running as root, 4 CPUs, idle, Rust 1.97.0 stable, 1.85 and nightly,
-`RUSTFLAGS=-D warnings`, all 18 toolchains built (not only the CI subset). The run of
-2026-12-11 (under fuzzing load) gave the same results.
+GitHub Actions cannot start jobs (account billing): checked once for this release on
+2026-12-14 (runs 49241142857 on `main` and 49247128621, a `workflow_dispatch` on
+`v1.0.0`; both refused before any job started). Hosted CI stays pending on the owner's
+billing fix; the owner chose to release anyway. Every job of `.github/workflows/ci.yml`
+was run locally on 2026-12-14 on the `v1.0.0` branch (1.0.0 version commit plus docs), in
+a fresh Ubuntu 24.04 container running as root, 4 CPUs, Rust 1.97.0 stable, 1.85 and
+nightly, `RUSTFLAGS=-D warnings`, all 18 toolchains built (not only the CI subset),
+unblob 26.11.26 in a virtual environment, bubblewrap and qemu-user from Ubuntu.
 
 | CI job | Command(s) | Result |
 |---|---|---|
 | fmt | `cargo fmt --all --check` | pass |
 | clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` | pass |
-| test | `cargo test --workspace --locked`; `cargo run --locked -p rollover-cli -- --version`; `python3 tools/check-deps.py` | pass: 179 tests, 0 failed; `rollover 1.0.0-rc.1`; dependency rules ok (12 crates) |
+| test | `cargo test --workspace --locked`; `cargo run --locked -p rollover-cli -- --version`; `python3 tools/check-deps.py` | pass: 183 tests, 0 failed; `rollover 1.0.0`; dependency rules ok (12 crates) |
 | msrv | `cargo +1.85 check --workspace --all-targets --locked` | pass |
 | deny | `cargo deny --locked check advisories bans licenses sources` (0.22.3) | pass (duplicate-version warnings for `syn`, `winnow`) |
-| audit | `cargo audit --deny warnings` (0.23.0, 1,641 advisories) | pass, 92 crates (Capstone's C advisories are outside RustSec: SECURITY-REVIEW SR-04, SR-04a) |
-| corpus | `gen-expected.py --check`; `fetch-toolchains.py` (all 18); `build.py` (all); `verify.py`; release build; `evaluate.py`; `cargo test -p rollover-elf --test corpus` | pass: 1,900 objects, 0 mismatches; M1/M2 criteria 7/7; corpus test ok |
-| unpack | `ROLLOVER_REQUIRE_SANDBOX=1 ROLLOVER_REQUIRE_UNBLOB=1 cargo test --locked -p rollover-sandbox -p rollover-image -p rollover-unpack -p rollover-cli`; `corpus/firmware.py`; `corpus/evaluate-firmware.py` | pass: 77 tests, none skipped (first attempt: one test failed with ETXTBSY, a race in the test helper, fixed in the release-preparation commit; afterwards 20 consecutive full `cargo test --workspace --locked` runs passed, partly while the fuzzers used the CPUs); M3 criteria met in 3 of 4 runs of `evaluate-firmware.py`: in one run the 20,200-entry SquashFS stopped at the entry limit with 12,846 entries written, above the evaluation's tolerance of twice `max_entries` (10,000); the other runs wrote 5,973-8,706. See "Known limitations" (watchdog) |
-| confirm | shim with `-Wall -Wextra -Werror`; `ROLLOVER_REQUIRE_SANDBOX=1 cargo test --locked -p rollover-sandbox -p rollover-emu -p rollover-cli`; `fetch-busybox.py`; `evaluate-dynamic.py`; `spike/run.py` | pass: 60 tests; 92 probe results, 0 mismatches, evidence merge ok; spike 48 runs |
-| heuristics | `corpus/heur/build.py`; `fetch-timeclients.py`; `cargo test -p rollover-heur -p rollover-elf -p rollover-analysis`; release build; `corpus/evaluate-heuristics.py` (all toolchains) | pass: 59 tests; sections A-G as in M5 (time32 precision 1.00, unknown rate 0.504), through sandboxed workers |
+| audit | `cargo audit --deny warnings` (0.23.0, 1,641 advisories) | pass, 92 crates (Capstone's C advisories are outside RustSec: SECURITY-REVIEW SR-04, SR-04a, section 7) |
+| corpus | `gen-expected.py --check`; `fetch-toolchains.py` (all 18); `build.py` (all); `verify.py`; release build; `evaluate.py`; `cargo test -p rollover-elf --test corpus` | pass: 1,900 objects, 0 mismatches; precision and recall 1.0 for every class; M1/M2 criteria 7/7; corpus test ok |
+| unpack | `ROLLOVER_REQUIRE_SANDBOX=1 ROLLOVER_REQUIRE_UNBLOB=1 cargo test --locked -p rollover-sandbox -p rollover-image -p rollover-unpack -p rollover-cli`; `corpus/firmware.py`; `corpus/evaluate-firmware.py`; additionally `corpus/openwrt.py --require` | pass: 79 tests, none skipped; M3 criteria met on the synthetic and the real OpenWrt pair; 20,200-entry SquashFS stopped at 5,157-5,967 entries in 12 runs (limit 5,000, tolerance 7,500) |
+| confirm | shim with `-Wall -Wextra -Werror`; `ROLLOVER_REQUIRE_SANDBOX=1 cargo test --locked -p rollover-sandbox -p rollover-emu -p rollover-cli`; `fetch-busybox.py`; `evaluate-dynamic.py`; `spike/run.py` | pass: 62 tests; 92 probe results, 0 mismatches, evidence merge ok; spike 48 runs |
+| heuristics | `corpus/heur/build.py`; `fetch-timeclients.py`; `cargo test -p rollover-heur -p rollover-elf -p rollover-analysis`; release build; `corpus/evaluate-heuristics.py` (all toolchains) | pass: 61 tests; A: time32 precision 1.00 (50/50), unknown rate 0.504; B: no regression; C: 3/3; D: 12/12, 0/8 false positives, 0 on 288 Tier 1 objects; E: 7/7; G: 8/8 |
 | kb-reproducible | `tools/kbgen.py -o OUT` + diff; `tools/sysgen.py -o OUT` + diff | pass (both identical) |
-| perf | `synth-tree`; `rollover scan TREE --jobs 4 --format json --fail-on never` | pass: 2,550-2,696 ms (limit 10,000) with the default sandboxed workers |
-| fuzz | `cargo +nightly fuzz run -O T -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10` for all 8 targets | pass, no crash: elf_facts 1.62 M runs, dynamic_segment 2.91 M, saferoot_resolver 2.25 M, loader_config 0.79 M, image_facts 1.17 M, confirm_logs 1.60 M, heur_scan 0.18 M, dwarf_summary 3.32 M (while the repeated test runs used the CPUs); the one-hour runs are in "Fuzzing" above |
-| (release, not a CI job) | `python3 tools/release.py --verify` | pass on commit 735578e on 2026-12-11 (each target built twice from scratch, identical); repeated on the tagged commit for the release |
+| perf | `synth-tree`; `rollover scan TREE --jobs 4 --format json --fail-on never` | pass: 2,380-2,679 ms in three runs (limit 10,000) with the default sandboxed workers |
+| fuzz | `cargo +nightly fuzz run -O T -- -max_total_time=60 -rss_limit_mb=2048 -timeout=10` for all 8 targets | pass, no crash: elf_facts 1.48 M runs, dynamic_segment 2.39 M, saferoot_resolver 2.21 M, loader_config 0.75 M, image_facts 1.59 M, confirm_logs 1.74 M, heur_scan 0.37 M, dwarf_summary 3.58 M; the one-hour runs are in "Fuzzing" above (Capstone unchanged since then) |
+| (release, not a CI job) | `python3 tools/release.py --verify` | not run for 1.0.0 (owner step, RELEASING.md step 6) |
 
 The host clock (`date -u`) was unchanged after every batch; all guest execution went
 through `rollover confirm` or a bubblewrap sandbox without capabilities.
@@ -180,24 +234,35 @@ through `rollover confirm` or a bubblewrap sandbox without capabilities.
   (SPIKE-QEMU-TIME.md); probe tools need BusyBox/coreutils syntax and `ntpd -p
   HOST:PORT`; dynamic evidence can be forged by the firmware (never removes findings);
   needs an x86-64 or AArch64 host and a dynamically linked qemu-user; `RLIMIT_AS` 8 GiB.
-- **Images**: one root per run; the watchdog polls every 100 ms, so a fast extractor
-  can overshoot the entry and size limits by what it writes in one interval (measured:
-  up to 12,846 entries for `max_entries` 5,000); file-system images
-  stored as files inside a root are not opened; component versions come from strings.
+- **Images**: one root per run; the watchdog polls (every 2-100 ms), so a fast
+  extractor can still overshoot the entry and size limits by what it writes between two
+  measurements (measured at 1.0.0: at most 5,967 entries for `max_entries` 5,000);
+  file-system images stored as files inside a root are not opened; component versions
+  come from strings; the musl version is not read (shown as unknown; time64 capability
+  is).
 - **Sandboxes**: unpacking as root maps the sandbox user to root outside (SR-06);
   without bubblewrap the heuristic workers are plain processes (SR-07); bubblewrap needs
   unprivileged user namespaces (Ubuntu 24.04: AppArmor sysctl).
 - **uClibc-ng 1.0.50 time64 toolchains** of the corpus return wrong times with 4.19
   kernel headers (measured under QEMU only; RO-LIB-004).
-- **Real firmware**: not run here (OpenWrt download host blocked); RO-UTMP-001 not built.
+- **Real firmware**: one real pair measured (OpenWrt 21.02.7/22.03.5 armvirt/32). No
+  Debian/Ubuntu/Buildroot/Yocto/Android root file systems of PLAN.md Tier 2 were scanned
+  (`deb.debian.org` refused here). RO-UTMP-001 not built.
+- **Security**: the security review is internal (accepted by the owner for 1.0.0);
+  Capstone 5.0.6 with advisories CVE-2025-68114 and GHSA-8qp8-2vg2-8mr4 is contained by
+  the sandboxed workers, not fixed.
+- **Hosted CI**: GitHub Actions refuses to start jobs (account billing); all jobs run
+  locally only.
 
 ## Future work
 
-1. Capstone >= 5.0.7 when `capstone-sys` ships it; re-run `heur_scan` for an hour.
+1. Capstone >= 5.0.7 when `capstone-sys` ships it (upstream has 5.0.9); re-run
+   `heur_scan` for an hour.
 2. External security review of `rollover-sandbox`, `rollover-emu` and the clock shim;
    `drop_root` for the unpack sandbox (SR-06); continuous fuzzing (OSS-Fuzz).
-3. Tier 2 corpus: real OpenWrt pair (`corpus/openwrt.py`), Debian/Ubuntu armhf roots,
-   Buildroot with and without `BR2_TIME_BITS_64`, Yocto qemuarm, a 32-bit Android image.
+3. Tier 2 corpus: Debian 12 vs 13 armhf roots (`mmdebstrap --variant=extract`, needs
+   `deb.debian.org`), more OpenWrt targets (mips, `armsr/armv7` from 23.05), Buildroot
+   with and without `BR2_TIME_BITS_64`, Yocto qemuarm, a 32-bit Android image.
 4. RO-UTMP-001 (research item 6 answered); lwIP SNTP and ntpdate/sntp in
    `[[ntp_client]]`; ntpclient and musl TZif research (sources needed).
 5. Static binaries: call graph from `_start`/`main` without symbols to split glibc's two
@@ -205,10 +270,13 @@ through `rollover confirm` or a bubblewrap sandbox without capabilities.
 6. Signed provenance (Sigstore / GitHub attestations) and publishing to crates.io
    (PLAN.md open decision).
 7. Full-system QEMU fallback for absolute waits (D8).
+8. musl version from the bare version string in `libc.so`.
+9. A green hosted CI run once the owner fixes GitHub billing.
 
 ## Next step
 
-1.0.0-rc.1 is tagged (`v1.0.0-rc.1`) and published as a GitHub pre-release with the
-`dist/` files of `tools/release.py --verify`; nothing was published to crates.io. For
-1.0.0: meet or explicitly waive the four conditions in "Version decision", set the
-version to 1.0.0 (RELEASING.md step 4) and follow RELEASING.md again.
+1.0.0 is ready on branch `v1.0.0` (version set, docs and release notes in
+[releases/1.0.0.md](releases/1.0.0.md)). The owner merges it, then follows RELEASING.md
+from step 6: `python3 tools/release.py --verify` on the merge commit, smoke test, tag
+`v1.0.0`, GitHub release with the notes plus `dist/SHA256SUMS` and `provenance.json`. No
+binaries were built or published from this session.
