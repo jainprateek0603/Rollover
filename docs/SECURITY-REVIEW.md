@@ -109,3 +109,23 @@ reached 3,138 edges.
 3. An independent external review of `rollover-sandbox`, `rollover-emu` and the clock
    shim, the parts where a mistake costs the most.
 4. Continuous fuzzing (for example OSS-Fuzz) instead of runs before releases.
+
+## 7. Acceptance for 1.0.0
+
+Owner decision of 2026-12-14, recorded for the 1.0.0 release:
+
+1. **This internal review is accepted for 1.0.0** in place of the external review PLAN.md
+   M6 names. An independent review stays recommended (section 6, item 3).
+2. **The Capstone advisory is accepted as contained.** Check of 2026-12-14: the newest
+   `capstone-sys` is still 0.18.0 (crates.io index; the crate was last updated on
+   2026-01-04), which bundles Capstone 5.0.6. Upstream Capstone has since tagged 5.0.7,
+   5.0.8 and 5.0.9, but no `capstone-sys` release bundles any of them, so there is
+   nothing to upgrade to without vendoring C sources (not done for 1.0.0). SR-04 and
+   SR-04a stay mitigated by the sandboxed heuristic workers (section 3), which remain
+   the default; `--no-isolate` is documented for trusted input only.
+
+Changes to reviewed code after this review, up to 1.0.0: the unpack watchdog in
+`rollover-sandbox` measures the output every 2-100 ms instead of every 100 ms (it only
+changes when the existing limits are checked; no namespace, filter, bind or limit
+changed), and two classification fixes in `rollover-analysis` (no parser change). The
+sandbox and escape tests pass unchanged (docs/STATUS.md, local CI results).
