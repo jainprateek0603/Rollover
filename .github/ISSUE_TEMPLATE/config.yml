@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/jainprateek0603/Rollover/security/advisories/new
+    about: Report vulnerabilities privately (see SECURITY.md), never in a public issue.
+  - name: User guide
+    url: https://github.com/jainprateek0603/Rollover/blob/main/docs/USER-GUIDE.md
+    about: Installation, inputs, reading reports, troubleshooting.

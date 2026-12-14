@@ -1,0 +1,29 @@
+name: Feature request
+description: A new rule, input format, report option or other improvement.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and why does Rollover not support it today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What should Rollover do? For a new rule, describe the evidence it would read, the rollover date it concerns and the expected failure.
+    validations:
+      required: true
+  - type: textarea
+    id: sources
+    attributes:
+      label: Sources and examples
+      description: Documentation, source code, CVEs or firmware that show the problem is real (docs/RESEARCH.md lists the facts Rollover already relies on).
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to implement this myself (see CONTRIBUTING.md).

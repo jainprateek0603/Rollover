@@ -1,0 +1,56 @@
+name: False positive / missed finding
+description: A finding is wrong, missing, or an object stays "unknown" although it should be decided.
+labels: ["accuracy"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Accuracy reports on real firmware are the most useful contributions to Rollover.
+        Please identify the firmware precisely so it can be reproduced, but do not attach
+        images you are not allowed to share.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of problem
+      options:
+        - False positive (a finding that should not be there)
+        - Missed finding (a real problem that is not reported)
+        - Wrong time ABI or C library
+        - Object stays unknown / not analysable
+        - Wrong risk or confidence
+    validations:
+      required: true
+  - type: input
+    id: rule
+    attributes:
+      label: Rule ID(s)
+      description: For example RO-ABI-001. `rollover explain <ID>` describes a rule.
+  - type: input
+    id: version
+    attributes:
+      label: Rollover version
+      placeholder: rollover 1.0.0
+    validations:
+      required: true
+  - type: textarea
+    id: firmware
+    attributes:
+      label: Firmware
+      description: Vendor, model, firmware version, download URL and SHA-256 of the image; the path of the object inside the root file system.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report excerpt
+      description: The relevant part of the text report, or the object's entry from the JSON report (`--format json`).
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Why it is wrong
+      description: Evidence for the correct answer, for example `readelf --dyn-syms` output, the build configuration, the C library version or a `rollover confirm` result.
+    validations:
+      required: true

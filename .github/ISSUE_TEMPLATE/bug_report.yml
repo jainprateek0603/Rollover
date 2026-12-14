@@ -1,0 +1,56 @@
+name: Bug report
+description: Rollover crashed, hung, refused valid input or produced a broken report.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. If Rollover ran fine but a **finding** is wrong or missing,
+        use the "False positive / missed finding" form instead. Security problems go to
+        SECURITY.md, not here. Do not attach firmware you are not allowed to share.
+  - type: input
+    id: version
+    attributes:
+      label: Rollover version
+      description: Output of `rollover --version`.
+      placeholder: rollover 1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options:
+        - Release binary (GitHub release)
+        - cargo install
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host
+      description: Distribution and version, architecture; bubblewrap, unblob and qemu-user versions if they are involved.
+      placeholder: Ubuntu 24.04 x86-64, bubblewrap 0.9.0, unblob 26.11.26
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The exact command line.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include the full error message or the relevant part of the report (run with `RUST_BACKTRACE=1` for panics).
+    validations:
+      required: true
+  - type: textarea
+    id: input
+    attributes:
+      label: Input
+      description: What was scanned (vendor, model, firmware version, download URL, SHA-256), or a minimal file that reproduces the problem.
