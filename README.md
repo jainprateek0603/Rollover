@@ -1,10 +1,88 @@
 # Rollover
 
-**Find 2036/2038 time bombs in firmware you cannot rebuild.**
+[![CI](https://github.com/jainprateek0603/Rollover/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jainprateek0603/Rollover/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/jainprateek0603/Rollover?sort=semver)](https://github.com/jainprateek0603/Rollover/releases/latest)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#licence)
+[![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange)](Cargo.toml)
 
-Rollover examines embedded-Linux firmware - whole images, root file systems and ELF
-binaries - for code that will mishandle time when 32-bit counters roll over, without
-needing source code:
+**Rollover finds 2036/2038 time bombs in firmware you cannot rebuild: point it at a
+firmware image, root file system or ELF binary and it tells you which programs will
+break when 32-bit time rolls over - no source code needed.**
+
+![rollover scan and rollover diff on the real OpenWrt 21.02.7 and 22.03.5 images](docs/media/demo.svg)
+
+<sub>Real output on the official OpenWrt `armvirt/32` root file system images, recorded
+with [`tools/make-demo.py`](tools/make-demo.py) (only the timing is compressed; a scan
+takes about 9 s).</sub>
+
+## Before and after: OpenWrt 21.02 vs 22.03
+
+OpenWrt 22.03 moved to a time64 musl. Rollover sees the difference in the unmodified
+release images (`armvirt/32`, ARMv7; numbers from the
+[1.0.0 release notes](docs/releases/1.0.0.md)):
+
+| | OpenWrt 21.02.7 | OpenWrt 22.03.5 |
+|---|---|---|
+| C library | musl, **no time64 entry points** (RO-LIB-001, high) | musl, time64 |
+| Kernel | 5.4.238 | 5.10.176 |
+| ELF objects | 128: **55 time32**, 29 none-observed, 44 unknown | 134: **59 time64**, 31 none-observed, 44 unknown |
+| At risk | **52 objects** | **1 object** (`bin/busybox`: BusyBox `ntpd` 1.35.0 assumes NTP era 0, RO-NTP-001) |
+| Scan time | about 9 s | about 9 s |
+
+`rollover diff` of the two reports: 46 objects moved from time32 to time64 (BusyBox,
+procd, netifd, dnsmasq, dropbear, uhttpd, rpcd, ...), 203 findings removed. Reproduce it
+with `python3 corpus/openwrt.py --require`.
+
+## Install
+
+**Release binary** (x86-64 Linux, statically linked; AArch64 is in the same
+[release](https://github.com/jainprateek0603/Rollover/releases/tag/v1.0.0)):
+
+```sh
+curl -LO https://github.com/jainprateek0603/Rollover/releases/download/v1.0.0/rollover-1.0.0-x86_64-unknown-linux-musl.tar.gz \
+     -LO https://github.com/jainprateek0603/Rollover/releases/download/v1.0.0/SHA256SUMS \
+  && sha256sum -c --ignore-missing SHA256SUMS \
+  && tar xzf rollover-1.0.0-x86_64-unknown-linux-musl.tar.gz \
+  && sudo install -m 755 rollover-1.0.0-x86_64-unknown-linux-musl/rollover /usr/local/bin/
+```
+
+**Cargo** (coming soon - the crates are prepared but not yet on crates.io):
+
+```sh
+cargo install rollover
+```
+
+**From source**: Rust 1.85 or later and a C compiler (Capstone and the clock shim):
+`cargo build --release --locked` gives `target/release/rollover`.
+
+Static analysis of directories and ELF files needs nothing else. Firmware images need
+[bubblewrap](https://github.com/containers/bubblewrap) (unprivileged user namespaces),
+`prlimit` (util-linux) and [unblob](https://unblob.org) with its extractors;
+`rollover confirm` needs bubblewrap and a dynamically linked `qemu-user` on an x86-64 or
+AArch64 host. The release builds are reproducible and come with `SHA256SUMS` and
+`provenance.json` ([docs/RELEASING.md](docs/RELEASING.md)); details in
+[docs/USER-GUIDE.md](docs/USER-GUIDE.md) section 1.
+
+## Quick start
+
+```
+rollover scan rootfs/                                   # text report
+rollover scan firmware.bin --isolate --format json --format html -o out/
+rollover scan rootfs/ --format sarif -o out/ --fail-on medium --reproducible   # CI
+rollover explain RO-ABI-001                             # a rule and its fix
+rollover confirm rootfs/ --probe epoch --probe clock --format json -o ev.json
+rollover scan rootfs/ --evidence ev.json                # merge dynamic evidence
+rollover diff old.json new.json                         # firmware vs upgrade
+```
+
+Exit status: 0 nothing at or above `--fail-on` (default `high`), 1 such findings, 2 usage
+or configuration error, 3 the analysis could not run. Every command and option:
+`man ./docs/rollover.1`; how to read the results: [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
+
+## What it checks
+
+Rollover examines embedded-Linux firmware for code that will mishandle time when 32-bit
+counters roll over:
 
 | Rollover | When (UTC) |
 |---|---|
@@ -64,6 +142,12 @@ only; and BusyBox `ntpd` before 1.37.0, gpsd 3.20-3.22 and mke2fs before 1.46.4.
 
 There is deliberately **no "safe" label**: the clean result is "no issue found", always
 listed with what could not be checked.
+
+### Example report
+
+<details>
+<summary>Full text report and diff of a synthetic OpenWrt-like image (uImage kernel,
+SquashFS root, ext4 data partition)</summary>
 
 Example: a firmware image in the OpenWrt layout (uImage kernel, SquashFS root, ext4
 data partition), built by `corpus/firmware.py` from the test corpus with the musl 1.1.24
@@ -150,42 +234,7 @@ Findings: 0 added, 15 removed
 ...
 ```
 
-## Install
-
-**Release binaries** (from the GitHub release, once published): statically linked for
-x86-64 and AArch64 Linux, with `SHA256SUMS` and `provenance.json`; the builds are
-reproducible ([docs/RELEASING.md](docs/RELEASING.md)).
-
-```
-sha256sum -c SHA256SUMS --ignore-missing
-tar xzf rollover-<version>-x86_64-unknown-linux-musl.tar.gz
-sudo install -m 755 rollover-<version>-x86_64-unknown-linux-musl/rollover /usr/local/bin/
-```
-
-**From source**: Rust 1.85 or later and a C compiler (Capstone and the clock shim):
-`cargo build --release --locked` gives `target/release/rollover`.
-
-Static analysis of directories and ELF files needs nothing else. Firmware images need
-[bubblewrap](https://github.com/containers/bubblewrap) (unprivileged user namespaces),
-`prlimit` (util-linux) and [unblob](https://unblob.org) with its extractors;
-`rollover confirm` needs bubblewrap and a dynamically linked `qemu-user` on an x86-64 or
-AArch64 host. Details: [docs/USER-GUIDE.md](docs/USER-GUIDE.md) section 1.
-
-## Quick start
-
-```
-rollover scan rootfs/                                   # text report
-rollover scan firmware.bin --isolate --format json --format html -o out/
-rollover scan rootfs/ --format sarif -o out/ --fail-on medium --reproducible   # CI
-rollover explain RO-ABI-001                             # a rule and its fix
-rollover confirm rootfs/ --probe epoch --probe clock --format json -o ev.json
-rollover scan rootfs/ --evidence ev.json                # merge dynamic evidence
-rollover diff old.json new.json                         # firmware vs upgrade
-```
-
-Exit status: 0 nothing at or above `--fail-on` (default `high`), 1 such findings, 2 usage
-or configuration error, 3 the analysis could not run. Every command and option:
-`man ./docs/rollover.1`; how to read the results: [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
+</details>
 
 ## Safety
 
@@ -219,8 +268,9 @@ is local and offline. Details: [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md),
 - RTOS and bare-metal firmware, GPS receiver firmware on separate chips, encrypted or
   vendor-specific images unblob cannot unpack, file-system images stored as files
   inside a root.
-- Tested on synthetic firmware and real Ubuntu armhf packages; real vendor images
-  (OpenWrt, Buildroot, Yocto) have not been run in this project's environment.
+- Tested on synthetic firmware, real Ubuntu armhf packages and one real image pair
+  (OpenWrt 21.02.7 and 22.03.5 `armvirt/32`); Buildroot, Yocto and Android root file
+  systems have not been scanned yet.
 
 ## Documentation
 
@@ -242,6 +292,13 @@ is local and offline. Details: [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md),
 | [data/](data/) | knowledge base: ABI table, generated glibc/musl symbol maps, system calls, version timeline |
 | [corpus/README.md](corpus/README.md) | test corpus: toolchains, probes, expected labels, evaluation |
 | [CHANGELOG.md](CHANGELOG.md) | changes per release |
+
+## Contributing
+
+Bug reports, false-positive reports on real firmware and pull requests are welcome: see
+[CONTRIBUTING.md](CONTRIBUTING.md), the [good first issues](docs/good-first-issues.md)
+and the [Code of Conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately as
+described in [SECURITY.md](SECURITY.md).
 
 ## Responsible use
 
