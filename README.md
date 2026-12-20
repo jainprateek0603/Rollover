@@ -87,6 +87,9 @@ rollover scan rootfs/ --evidence ev.json                # merge dynamic evidence
 rollover diff old.json new.json                         # firmware vs upgrade
 ```
 
+GitHub Actions with code scanning: copy
+[docs/examples/github-actions.yml](docs/examples/github-actions.yml).
+
 Exit status: 0 nothing at or above `--fail-on` (default `high`), 1 such findings, 2 usage
 or configuration error, 3 the analysis could not run. Every command and option:
 `man ./docs/rollover.1`; how to read the results: [docs/USER-GUIDE.md](docs/USER-GUIDE.md).

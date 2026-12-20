@@ -290,6 +290,11 @@ fails the job on any unsuppressed finding of medium risk or higher and writes SA
 the code-scanning view. With `--reproducible` two runs on the same input give
 byte-identical reports, so reports can be committed and compared.
 
+For GitHub Actions, [examples/github-actions.yml](examples/github-actions.yml) is a
+complete workflow to copy: it downloads a pinned release, checks it against
+`SHA256SUMS`, scans the root file system of an earlier build step, uploads the SARIF file
+to code scanning and then fails the job on findings at or above `--fail-on`.
+
 Compare a firmware and its upgrade:
 
 ```
