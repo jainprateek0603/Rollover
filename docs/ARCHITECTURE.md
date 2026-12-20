@@ -11,7 +11,7 @@ Sections 8.9, 8.10, 12.1, 13.1, 14.1 and 14.2 list how v0.1-v1.0 settle details 
 leaves open.
 Facts referenced here are verified in
 [RESEARCH.md](RESEARCH.md); the reasons behind major choices are in
-[IDEA-REVIEW.md](IDEA-REVIEW.md) and section 15.
+section 15.
 
 ## 1. Purpose and scope
 

@@ -299,9 +299,7 @@ is local and offline. Details: [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md),
 | [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md) | v1.0 review of parsers and sandboxes, findings, fuzzing |
 | [docs/SPIKE-QEMU-TIME.md](docs/SPIKE-QEMU-TIME.md) | which guest time paths of qemu-user the clock shim covers (measured) |
 | [docs/RELEASING.md](docs/RELEASING.md) | reproducible release builds, checksums, provenance, release checklist |
-| [docs/PLAN.md](docs/PLAN.md) | milestones, acceptance criteria, validation corpus, risks |
 | [docs/STATUS.md](docs/STATUS.md) | project state, measured results, known limitations, future work |
-| [docs/IDEA-REVIEW.md](docs/IDEA-REVIEW.md) | flaws found in the original idea and how the design answers them |
 | [data/](data/) | knowledge base: ABI table, generated glibc/musl symbol maps, system calls, version timeline |
 | [corpus/README.md](corpus/README.md) | test corpus: toolchains, probes, expected labels, evaluation |
 | [CHANGELOG.md](CHANGELOG.md) | changes per release |
