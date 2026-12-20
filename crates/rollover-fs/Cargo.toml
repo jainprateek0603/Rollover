@@ -2,6 +2,7 @@
 name = "rollover-fs"
 description = "Safe root-file-system access for Rollover: SafeRoot resolution, walker, file typing, hashing"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -6,6 +6,7 @@ exclude = ["fuzz"]
 
 [workspace.package]
 version = "1.0.0"
+authors = ["Prateek Jain"]
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"

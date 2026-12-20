@@ -2,6 +2,7 @@
 name = "rollover-heur"
 description = "Disassembly heuristics for Rollover (Capstone is confined to this crate)"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

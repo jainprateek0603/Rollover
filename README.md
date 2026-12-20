@@ -322,6 +322,10 @@ or bypasses protection, and does not execute anything unless you run the sandbox
 
 ## Licence
 
+Copyright (c) 2026 Prateek Jain. Rollover is created and maintained by Prateek Jain;
+the official repository is <https://github.com/jainprateek0603/Rollover>. Forks and
+redistributions must keep the copyright notices and the [NOTICE](NOTICE) file.
+
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
 [MIT licence](LICENSE-MIT) at your option. Unless you explicitly state otherwise, any
 contribution intentionally submitted for inclusion in this work, as defined in the
