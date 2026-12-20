@@ -1,0 +1,81 @@
+# Container image with Rollover and everything `rollover scan IMAGE` needs: bubblewrap,
+# prlimit (util-linux) and unblob with its extractors (those of the CI `unpack` job
+# in .github/workflows/ci.yml, and a few more).
+#
+# Build from the repository root (Docker or Podman):
+#
+#     docker build -t rollover -f contrib/Containerfile .
+#
+# Scan a firmware image in the current directory:
+#
+#     docker run --rm -v "$PWD:/work" \
+#         --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+#         --security-opt systempaths=unconfined \
+#         rollover scan /work/firmware.bin
+#
+# The three --security-opt options let bubblewrap create its user namespace (seccomp,
+# AppArmor) and mount /proc (systempaths) inside the container. With Podman, use
+# `--security-opt unmask=ALL` in place of `systempaths=unconfined`. Without them,
+# unpacking an image is refused (exit status 3: Rollover does not run unblob outside the
+# sandbox), directory scans still work with a warning (the heuristic workers then run as
+# plain processes), and `confirm` is not supported. The host must allow unprivileged user
+# namespaces (docs/USER-GUIDE.md section 1).
+#
+# Build arguments: ROLLOVER_VERSION (a release on GitHub), UNBLOB_VERSION.
+# The image runs as the unprivileged user `rollover` (uid 1000).
+
+FROM docker.io/library/ubuntu:24.04
+
+ARG ROLLOVER_VERSION=1.0.0
+ARG UNBLOB_VERSION=26.11.26
+ARG TARGETARCH
+
+# Extractors of the CI unpack job, the ones unblob also uses (erofs, lzop, partclone,
+# Android sparse images), plus what the steps below need.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      bubblewrap util-linux ca-certificates curl python3 python3-venv libmagic1 \
+      squashfs-tools u-boot-tools xz-utils e2fsprogs xfsprogs p7zip-full lz4 zstd unar \
+      lziprecover erofs-utils lzop partclone android-sdk-libsparse-utils \
+ && rm -rf /var/lib/apt/lists/*
+
+# unblob in its own virtual environment, pinned to the version CI tests, with its
+# Python extractors for JFFS2 (jefferson) and UBI (ubi_reader).
+RUN python3 -m venv /opt/unblob \
+ && /opt/unblob/bin/pip install --no-cache-dir "unblob==${UNBLOB_VERSION}" jefferson ubi_reader \
+ && ln -s /opt/unblob/bin/unblob /opt/unblob/bin/jefferson \
+      /opt/unblob/bin/ubireader_extract_files /opt/unblob/bin/ubireader_extract_images \
+      /usr/local/bin/
+
+# unblob extracts SquashFS with sasquatch; this stand-in calls unsquashfs, which reads
+# standard SquashFS 4 images (tools/sasquatch-compat.sh). Vendor variants need the real
+# sasquatch (https://github.com/onekey-sec/sasquatch).
+COPY tools/sasquatch-compat.sh /usr/local/bin/sasquatch
+RUN chmod 755 /usr/local/bin/sasquatch
+
+# The release binary, checked against the release's SHA256SUMS.
+RUN set -eu; \
+    case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+      amd64) arch=x86_64 ;; \
+      arm64) arch=aarch64 ;; \
+      *) echo "no Rollover release for ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    archive="rollover-${ROLLOVER_VERSION}-${arch}-unknown-linux-musl.tar.gz"; \
+    base="https://github.com/jainprateek0603/Rollover/releases/download/v${ROLLOVER_VERSION}"; \
+    cd /tmp; \
+    curl -fsSLO "$base/$archive"; \
+    curl -fsSLO "$base/SHA256SUMS"; \
+    grep "  ${archive}\$" SHA256SUMS | sha256sum -c -; \
+    tar xzf "$archive"; \
+    install -m 755 "${archive%.tar.gz}/rollover" /usr/local/bin/rollover; \
+    install -D -m 644 "${archive%.tar.gz}/rollover.1" /usr/local/share/man/man1/rollover.1; \
+    rm -rf /tmp/*; \
+    rollover --version
+
+# Ubuntu 24.04 images ship a uid-1000 user (`ubuntu`, in the sudo and adm groups);
+# replace it with a plain one.
+RUN userdel -r ubuntu && useradd -m -u 1000 -U -s /bin/sh rollover
+USER rollover
+WORKDIR /work
+ENTRYPOINT ["rollover"]
+CMD ["--help"]

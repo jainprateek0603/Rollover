@@ -54,6 +54,25 @@ cargo install rollover --locked
 cargo build --release --locked      # target/release/rollover
 ```
 
+**Container image** with bubblewrap, `prlimit` and unblob with its extractors, for
+scanning firmware images without installing them:
+[contrib/Containerfile](../contrib/Containerfile) (Ubuntu 24.04, the release binary
+checked against `SHA256SUMS`, runs as an unprivileged user):
+
+```
+docker build -t rollover -f contrib/Containerfile .
+docker run --rm -v "$PWD:/work" \
+    --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+    --security-opt systempaths=unconfined \
+    rollover scan /work/firmware.bin
+```
+
+The three `--security-opt` options let bubblewrap create its sandbox inside the
+container (with Podman, `--security-opt unmask=ALL` replaces `systempaths=unconfined`);
+the host must allow unprivileged user namespaces (see below). Without them Rollover
+refuses to unpack images (exit status 3), still scans directories (the heuristic workers
+then run as plain processes, with a warning), and `confirm` is not supported.
+
 **Shell completions** for bash, zsh, fish, PowerShell and elvish come from the binary
 itself:
 

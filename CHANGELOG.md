@@ -19,6 +19,10 @@ good-first issues.
 - `corpus/openwrt.py`: `--old-target` and `--new-target` compare releases across a
   target rename (22.03 `armvirt/32` with 23.05 `armsr/armv7`); both default to
   `--target`, so existing runs are unchanged (issue #12).
+- **Container image**: `contrib/Containerfile` (Ubuntu 24.04, bubblewrap, `prlimit`,
+  unblob 26.11.26 with its extractors, the release binary checked against `SHA256SUMS`,
+  non-root user); the user guide lists the container options bubblewrap needs (issue
+  #13).
 
 - **crates.io packaging**: the binary package is now called `rollover` (was
   `rollover-cli`; the binary name is unchanged): `cargo build -p rollover`,
