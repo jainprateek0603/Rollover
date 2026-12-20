@@ -91,6 +91,23 @@ fn uclibc_version(o: &Object) -> (Option<Version>, Option<String>) {
     (None, None)
 }
 
+/// musl version from the bare version string musl keeps in `libc.so` (the one
+/// `ldd --version` prints, for example `1.2.4`). musl has no version symbol, so the string
+/// is used only when it is the single version-shaped string in the library: two or more
+/// candidates leave the version unknown rather than guessed.
+fn musl_version(o: &Object) -> Option<(Version, String)> {
+    let mut found = o
+        .facts
+        .strings
+        .iter()
+        .filter(|s| rollover_elf::strings::is_version_shaped(s.text.as_bytes()));
+    let s = found.next()?;
+    if found.next().is_some() {
+        return None;
+    }
+    Some((Version::parse(&s.text)?, s.text.clone()))
+}
+
 /// Sonames of C libraries. A library that needs one of them is not a C library itself.
 const LIBC_SONAMES: [&[u8]; 4] = [b"libc.so", b"libc.so.0", b"libc.so.1", b"libc.so.6"];
 
@@ -308,13 +325,17 @@ fn describe(
                 (v, Some(cap))
             }
             LibcFamily::Musl => {
+                let v = musl_version(o).map(|(v, text)| {
+                    evidence.push(format!("version string {text:?}"));
+                    v
+                });
                 let cap = exports(&o.facts, b"__clock_gettime64");
                 evidence.push(format!(
                     "{} __clock_gettime64 ({} musl 1.2.0)",
                     if cap { "exports" } else { "does not export" },
                     if cap { "at least" } else { "older than" }
                 ));
-                (None, Some(cap))
+                (v, Some(cap))
             }
             LibcFamily::UclibcNg => {
                 let (v, how) = uclibc_version(o);

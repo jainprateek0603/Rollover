@@ -4,7 +4,8 @@
 //! The scanner looks at each run of printable ASCII that ends in a NUL byte. Linkers merge
 //! string constants by suffix (`"clock_gettime"` can be the tail of `"__clock_gettime"`),
 //! so exact needles are matched against every suffix of a run, and prefix needles anywhere
-//! in it.
+//! in it. Optionally, whole runs shaped like a three-part version number (`1.2.4`, the
+//! bare version string musl keeps in `libc.so`) are reported too.
 
 use std::collections::HashSet;
 
@@ -22,6 +23,8 @@ pub struct Needles {
     prefixes: Vec<Vec<u8>>,
     min_len: usize,
     max_len: usize,
+    /// Report whole runs shaped like `<major>.<minor>.<patch>` (see [`is_version_shaped`]).
+    versions: bool,
     /// Prefilter: bit `n` of `starts[b]` is set when an exact needle of length `n` starts
     /// with byte `b` (bit 63 stands for every length of 63 or more).
     starts: Vec<u64>,
@@ -48,13 +51,30 @@ impl Needles {
             prefixes,
             min_len,
             max_len,
+            versions: false,
             starts,
         }
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.exact.is_empty() && self.prefixes.is_empty()
+    /// Also report whole strings shaped like a three-part version number.
+    pub fn with_version_strings(mut self) -> Self {
+        self.versions = true;
+        self
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.exact.is_empty() && self.prefixes.is_empty() && !self.versions
+    }
+}
+
+/// `<major>.<minor>.<patch>`: three runs of one to three ASCII digits separated by dots,
+/// nothing else (`127.0.0.1` and `v1.2.4` are not).
+pub fn is_version_shaped(s: &[u8]) -> bool {
+    let parts: Vec<&[u8]> = s.split(|&b| b == b'.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| (1..=3).contains(&p.len()) && p.iter().all(u8::is_ascii_digit))
 }
 
 fn printable(b: u8) -> bool {
@@ -101,6 +121,9 @@ pub fn scan(
                     break;
                 }
             }
+        }
+        if found.is_none() && needles.versions && is_version_shaped(run) {
+            found = Some((0, run));
         }
         if found.is_none() {
             for p in &needles.prefixes {
@@ -164,6 +187,26 @@ mod tests {
             ]
         );
         assert_eq!(hits[0].offset, 102);
+    }
+
+    #[test]
+    fn version_shaped_strings_only_when_asked() {
+        let region = b"\x011.2.4\x00127.0.0.1\x00v1.2.5\x001.2\x001.2.x\x001000.0.0\x00";
+        assert!(run(region, &[]).is_empty());
+        let mut hits = Vec::new();
+        scan(
+            region,
+            0,
+            &[],
+            &needles().with_version_strings(),
+            &mut hits,
+            &mut HashSet::new(),
+        );
+        let texts: Vec<_> = hits.iter().map(|h| h.text.as_str()).collect();
+        assert_eq!(texts, ["1.2.4"]);
+        assert_eq!(hits[0].offset, 1);
+        // Version strings alone are enough to scan.
+        assert!(!Needles::default().with_version_strings().is_empty());
     }
 
     #[test]

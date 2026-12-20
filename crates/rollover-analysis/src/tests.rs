@@ -282,6 +282,52 @@ fn uclibc_ng_by_library_version() {
     );
 }
 
+fn musl_version_tree(tag: &str, rodata: &[u8]) -> Report {
+    let t = Tree::new(tag);
+    let lib = SynthElf {
+        interp: None,
+        needed: vec![],
+        flags_1: 0,
+        exports: vec![
+            (b"__libc_start_main".to_vec(), None),
+            (b"__clock_gettime64".to_vec(), None),
+        ],
+        rodata: rodata.to_vec(),
+        ..SynthElf::default()
+    }
+    .build();
+    let p = SynthElf {
+        interp: Some(b"/lib/ld-musl-armhf.so.1".to_vec()),
+        needed: vec![b"libc.so".to_vec()],
+        imports: vec![plain("__clock_gettime64")],
+        ..SynthElf::default()
+    }
+    .build();
+    t.put("lib/libc.so", &lib)
+        .link("lib/ld-musl-armhf.so.1", "libc.so")
+        .put("bin/p", &p);
+    t.scan()
+}
+
+#[test]
+fn musl_version_from_the_version_string() {
+    let r = musl_version_tree("musl-ver", b"\x00127.0.0.1\0musl libc (%s)\n\x001.2.5\0");
+    assert_eq!(r.system.libc.len(), 1);
+    let l = &r.system.libc[0];
+    assert_eq!(l.family, LibcFamily::Musl);
+    assert_eq!(l.version.as_deref(), Some("1.2.5"));
+    assert!(l.evidence.iter().any(|e| e == "version string \"1.2.5\""));
+
+    // No version string, or two candidates: unknown, never a guess.
+    for (tag, rodata) in [
+        ("musl-nover", &b"\0musl libc\0"[..]),
+        ("musl-twover", &b"\x001.2.5\x001.1.24\0"[..]),
+    ] {
+        let r = musl_version_tree(tag, rodata);
+        assert_eq!(r.system.libc[0].version, None, "{tag}");
+    }
+}
+
 #[test]
 fn musl_without_time64_entry_points() {
     let t = Tree::new("musl-old");

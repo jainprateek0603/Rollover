@@ -110,7 +110,8 @@ release the same run reported two phantom uClibc-ng instances and two `mixed` ob
 22.03.5 (the upgrade checks passed anyway) and failed the bomb check (10,364 entries).
 The musl version is shown as unknown: musl's `libc.so` holds it only as a bare string
 (`1.1.24`, `1.2.3`), which the needle-based string scan does not collect; the time64
-capability comes from the `__clock_gettime64` export and is right on both images.
+capability comes from the `__clock_gettime64` export and is right on both images. (Since
+1.0.0 the version string is read: issue #9.)
 
 ### Corpus results (unchanged from M5)
 
@@ -144,8 +145,8 @@ capability comes from the `__clock_gettime64` export and is right on both images
   extractor can still overshoot the entry and size limits by what it writes between two
   measurements (measured at 1.0.0: at most 5,967 entries for `max_entries` 5,000);
   file-system images stored as files inside a root are not opened; component versions
-  come from strings; the musl version is not read (shown as unknown; time64 capability
-  is).
+  come from strings; the musl version is read from the bare version string in `libc.so`
+  only when it is the single version-shaped string there (otherwise unknown).
 - **Sandboxes**: unpacking as root maps the sandbox user to root outside (SR-06);
   without bubblewrap the heuristic workers are plain processes (SR-07); bubblewrap needs
   unprivileged user namespaces (Ubuntu 24.04: AppArmor sysctl).
@@ -173,7 +174,6 @@ capability comes from the `__clock_gettime64` export and is right on both images
    time code paths.
 6. Signed provenance (Sigstore / GitHub attestations).
 7. Full-system QEMU fallback for absolute waits (D8).
-8. musl version from the bare version string in `libc.so`.
 
 ## Next steps
 

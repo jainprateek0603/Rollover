@@ -2,8 +2,13 @@
 
 ## Unreleased
 
-Packaging, installer and documentation changes after the 1.0.0 release; the analysis is
-unchanged.
+Packaging, installer and documentation changes after the 1.0.0 release, and the first
+good-first issues.
+
+- **musl version**: read from the bare version string musl keeps in `libc.so` (for
+  example `1.2.4`, the one `ldd --version` prints), used only when it is the single
+  three-part version-shaped string in the library; otherwise the version stays unknown
+  (issue #9).
 
 - **crates.io packaging**: the binary package is now called `rollover` (was
   `rollover-cli`; the binary name is unchanged): `cargo build -p rollover`,

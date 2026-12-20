@@ -65,13 +65,14 @@ impl Default for ScanOptions {
 }
 
 /// Strings the ELF stage looks for: every time-symbol name (for `dlsym` lookups and the
-/// guarded fallback), the uClibc-ng banner and Rust panic paths.
+/// guarded fallback), the uClibc-ng banner, Rust panic paths and version-shaped strings
+/// (the musl version in `libc.so`).
 pub fn needles(kb: &Kb) -> Needles {
     let mut prefixes = vec![b"uClibc-ng release".to_vec(), b"/rustc/".to_vec()];
     for c in &kb.time_consumers {
         prefixes.extend(c.strings.iter().map(|s| s.as_bytes().to_vec()));
     }
-    Needles::new(kb.all_symbol_names(), prefixes)
+    Needles::new(kb.all_symbol_names(), prefixes).with_version_strings()
 }
 
 /// DWARF assist for RO-LIB-002 (v0.5): when the library describes the bound functions,
