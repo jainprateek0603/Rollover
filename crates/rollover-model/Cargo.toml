@@ -2,6 +2,7 @@
 name = "rollover-model"
 description = "Data types and report schema for Rollover (no I/O)"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

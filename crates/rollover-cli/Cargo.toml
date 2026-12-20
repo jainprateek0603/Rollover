@@ -2,6 +2,7 @@
 name = "rollover"
 description = "Find 2036/2038 time bombs in firmware you cannot rebuild: scans firmware images, root file systems and ELF binaries for 32-bit time problems"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

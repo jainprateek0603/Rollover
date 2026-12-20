@@ -2,6 +2,7 @@
 name = "rollover-emu"
 description = "Dynamic confirmation for Rollover: qemu-user runner, clock shim, probes, strace parsing, fake NTP server"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
