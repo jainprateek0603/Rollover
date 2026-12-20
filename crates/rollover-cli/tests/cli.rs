@@ -416,6 +416,9 @@ fn rules_explain_and_usage_errors() {
     );
     let o = rollover(&["explain", "RO-LIB-003"]);
     assert_eq!(o.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&o.stdout).ends_with(
+        "\nMore: https://github.com/jainprateek0603/Rollover/blob/main/docs/rule-reference.md#ro-lib-003\n"
+    ));
     assert_eq!(rollover(&["explain", "RO-NOPE"]).status.code(), Some(2));
     let o = rollover(&["scan", "/nonexistent-rollover-input"]);
     assert_eq!(o.status.code(), Some(3));
@@ -785,4 +788,43 @@ fn shell_completions() {
     let out = rollover(&["completions", "tcsh"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
+}
+
+/// Every rule's `More:` link points at a `## <ID>` heading of docs/rule-reference.md (GitHub
+/// derives the anchor from the heading by lower-casing it).
+#[test]
+fn explain_links_to_existing_rule_reference_anchors() {
+    let reference = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/rule-reference.md"
+    ))
+    .unwrap();
+    let out = rollover(&["rules", "--format", "json"]);
+    assert_eq!(out.status.code(), Some(0));
+    let rules: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let rules = rules.as_array().unwrap();
+    assert!(!rules.is_empty());
+    for r in rules {
+        let id = r["id"].as_str().unwrap();
+        let heading = format!("\n## {id}\n");
+        assert!(
+            reference.contains(&heading),
+            "rule reference lacks {heading:?}"
+        );
+        let o = rollover(&["explain", id]);
+        let text = String::from_utf8(o.stdout).unwrap();
+        let link = text
+            .lines()
+            .last()
+            .and_then(|l| l.strip_prefix("More: "))
+            .unwrap_or_else(|| panic!("{id}: no More: line"));
+        let anchor = link
+            .strip_prefix(
+                "https://github.com/jainprateek0603/Rollover/blob/main/docs/rule-reference.md#",
+            )
+            .unwrap_or_else(|| panic!("{id}: {link}"));
+        assert_eq!(anchor, id.to_lowercase(), "{id}");
+    }
+    // The reference itself does not link to itself.
+    assert!(!reference.contains("blob/main/docs/rule-reference.md"));
 }

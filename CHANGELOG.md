@@ -11,6 +11,8 @@ good-first issues.
   (issue #9).
 - **Shell completions**: `rollover completions <shell>` prints a completion script for
   bash, zsh, fish, PowerShell or elvish (`clap_complete`; issue #10).
+- `rollover explain <RULE>` ends with a `More:` link to the rule's section of the online
+  rule reference (issue #14).
 
 - **crates.io packaging**: the binary package is now called `rollover` (was
   `rollover-cli`; the binary name is unchanged): `cargo build -p rollover`,

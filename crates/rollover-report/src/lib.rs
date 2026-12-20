@@ -334,6 +334,21 @@ pub fn to_text(r: &Report) -> String {
 }
 
 /// `rollover explain` text for one rule.
+/// The published rule reference (`docs/rule-reference.md` on the default branch).
+pub const RULE_REFERENCE_URL: &str =
+    "https://github.com/jainprateek0603/Rollover/blob/main/docs/rule-reference.md";
+
+/// Anchor of a rule's `## <ID>` heading in the rendered rule reference: GitHub lower-cases
+/// the heading and keeps letters, digits and hyphens (rule IDs have nothing else).
+pub fn rule_anchor(id: &str) -> String {
+    id.to_lowercase()
+}
+
+/// Link to a rule in the published rule reference.
+pub fn rule_url(id: &str) -> String {
+    format!("{RULE_REFERENCE_URL}#{}", rule_anchor(id))
+}
+
 pub fn explain(r: &RuleInfo) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "{}  {}", r.id, r.title);
@@ -356,6 +371,7 @@ pub fn explain(r: &RuleInfo) -> String {
     if let Some(f) = r.limits {
         let _ = writeln!(out, "\nLimits: {f}");
     }
+    let _ = writeln!(out, "\nMore: {}", rule_url(r.id));
     out
 }
 
@@ -403,7 +419,7 @@ pub fn rules_markdown(rules: &[RuleInfo]) -> String {
             rollover_name(r.rollover),
             r.ships_in,
             id = r.id,
-            anchor = r.id.to_lowercase(),
+            anchor = rule_anchor(r.id),
         );
     }
     for r in rules {
