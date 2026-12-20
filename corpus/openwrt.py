@@ -2,6 +2,7 @@
 """M3 acceptance on real OpenWrt images (docs/PLAN.md M3, docs/STATUS.md open issue 1).
 
     python3 corpus/openwrt.py [--target armvirt/32] [--old 21.02.7] [--new 22.03.5]
+        [--old-target TARGET] [--new-target TARGET]
 
 Downloads the release `sha256sums` of both releases for one 32-bit target from
 downloads.openwrt.org, picks the root file system image (`*rootfs-squashfs*`, else
@@ -12,7 +13,11 @@ commit these images), checks its SHA-256 against the list and runs
 When downloads.openwrt.org cannot be reached the script prints "skipped" and exits 0,
 so it can sit in a job that sometimes runs offline; `--require` makes that an error.
 The default target `armvirt/32` (armv7, renamed `armsr/armv7` from 23.05) exists in
-both releases; the file names are taken from the sha256sums, not assumed.
+both releases; the file names are taken from the sha256sums, not assumed. Across a
+rename, give each release its own target (both default to `--target`):
+
+    python3 corpus/openwrt.py --old 22.03.7 --old-target armvirt/32 \
+        --new 23.05.5 --new-target armsr/armv7 --require
 Standard library only.
 """
 import argparse
@@ -75,15 +80,18 @@ def get_release(version, target):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--target", default="armvirt/32")
+    ap.add_argument("--target", default="armvirt/32",
+                    help="target of both releases (default armvirt/32)")
     ap.add_argument("--old", default="21.02.7")
     ap.add_argument("--new", default="22.03.5")
+    ap.add_argument("--old-target", help="target of the old release (default --target)")
+    ap.add_argument("--new-target", help="target of the new release (default --target)")
     ap.add_argument("--require", action="store_true",
                     help="fail instead of skipping when the host is unreachable")
     a = ap.parse_args()
     try:
-        old = get_release(a.old, a.target)
-        new = get_release(a.new, a.target)
+        old = get_release(a.old, a.old_target or a.target)
+        new = get_release(a.new, a.new_target or a.target)
     except urllib.error.HTTPError as e:
         sys.exit(f"openwrt.py: {e.url}: HTTP {e.code}")  # reachable, but wrong release/target
     except (urllib.error.URLError, TimeoutError, OSError) as e:

@@ -16,6 +16,9 @@ good-first issues.
 - **GitHub Actions example**: `docs/examples/github-actions.yml` installs a pinned
   release verified against `SHA256SUMS`, scans a root file system and uploads SARIF to
   code scanning (issue #11).
+- `corpus/openwrt.py`: `--old-target` and `--new-target` compare releases across a
+  target rename (22.03 `armvirt/32` with 23.05 `armsr/armv7`); both default to
+  `--target`, so existing runs are unchanged (issue #12).
 
 - **crates.io packaging**: the binary package is now called `rollover` (was
   `rollover-cli`; the binary name is unchanged): `cargo build -p rollover`,
