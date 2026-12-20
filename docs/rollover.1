@@ -65,6 +65,9 @@ rollover \- find 2036/2038 time bombs in firmware you cannot rebuild
 .br
 .B rollover schema
 .br
+.B rollover completions
+.I SHELL
+.br
 .B rollover kb
 .RB ( list " | " show
 .IR KEY " | "
@@ -162,6 +165,15 @@ List every rule.
 .B schema
 Print the JSON Schema of the report
 .RB ( rollover.report/1 ).
+.TP
+.B completions \fISHELL\fR
+Print a completion script for
+.I SHELL
+.RB ( bash ", " zsh ", " fish ", " powershell
+or
+.BR elvish )
+to standard output, for example
+.B rollover completions bash > ~/.local/share/bash\-completion/completions/rollover
 .TP
 .B kb list\fR | \fBshow \fIKEY\fR | \fBverify
 Inspect the knowledge base: list entry keys, show one entry as JSON, or validate it and

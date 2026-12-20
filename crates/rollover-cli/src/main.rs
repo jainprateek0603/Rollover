@@ -155,6 +155,11 @@ enum Command {
     },
     /// Print the JSON Schema of the report.
     Schema,
+    /// Print a shell completion script (bash, zsh, fish, powershell or elvish).
+    Completions {
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
     /// Run probes from a root file system under QEMU user mode in the execution sandbox
     /// (epoch, clock, filetime, ntp, bin:PATH).
     Confirm {
@@ -920,6 +925,15 @@ fn main() -> ExitCode {
         Command::Schema => {
             print!("{}", rollover_model::report_schema_json());
             ExitCode::SUCCESS
+        }
+        Command::Completions { shell } => {
+            use clap::CommandFactory;
+            let mut out = Vec::new();
+            clap_complete::generate(shell, &mut Cli::command(), "rollover", &mut out);
+            match std::io::stdout().write_all(&out) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::from(3),
+            }
         }
         Command::Kb { action, kb } => {
             let kb = match load_kb(kb.as_deref()) {

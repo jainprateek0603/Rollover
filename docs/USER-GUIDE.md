@@ -54,6 +54,15 @@ cargo install rollover --locked
 cargo build --release --locked      # target/release/rollover
 ```
 
+**Shell completions** for bash, zsh, fish, PowerShell and elvish come from the binary
+itself:
+
+```
+rollover completions bash > ~/.local/share/bash-completion/completions/rollover
+rollover completions zsh > ~/.zfunc/_rollover    # with fpath+=(~/.zfunc) before compinit
+rollover completions fish > ~/.config/fish/completions/rollover.fish
+```
+
 **Optional tools** (only for the commands that need them):
 
 | Needed for | Install (Debian/Ubuntu) |

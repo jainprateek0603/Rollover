@@ -27,6 +27,7 @@ rollover-unpack.workspace = true
 rollover-emu.workspace = true
 rollover-heur.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
 rayon.workspace = true
 serde_json.workspace = true
 rustix = { workspace = true, features = ["process", "thread"] }

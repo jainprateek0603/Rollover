@@ -29,6 +29,7 @@ rollover-heur = { path = "crates/rollover-heur", version = "=1.0.0" }
 askama = { version = "0.14", default-features = false, features = ["derive", "std"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 clap = { version = "4", default-features = false, features = ["std", "help", "usage", "error-context", "derive"] }
+clap_complete = { version = "4", default-features = false }
 gimli = { version = "0.32", default-features = false, features = ["read", "std"] }
 goblin = { version = "0.10", default-features = false, features = ["std", "elf32", "elf64", "endian_fd"] }
 rayon = "1"

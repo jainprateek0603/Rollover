@@ -749,7 +749,15 @@ fn the_manual_page_names_every_option() {
         "the .TH line of docs/rollover.1 names {version}"
     );
     for cmd in [
-        "scan", "unpack", "diff", "confirm", "rules", "explain", "schema", "kb",
+        "scan",
+        "unpack",
+        "diff",
+        "confirm",
+        "rules",
+        "explain",
+        "schema",
+        "completions",
+        "kb",
     ] {
         let help = String::from_utf8(rollover(&[cmd, "--help"]).stdout).unwrap();
         assert!(page.contains(&format!("rollover {cmd}")), "{cmd}");
@@ -760,4 +768,21 @@ fn the_manual_page_names_every_option() {
             }
         }
     }
+}
+
+#[test]
+fn shell_completions() {
+    for shell in ["bash", "zsh", "fish"] {
+        let out = rollover(&["completions", shell]);
+        assert_eq!(out.status.code(), Some(0), "{shell}");
+        let script = String::from_utf8(out.stdout).unwrap();
+        assert!(script.contains("rollover"), "{shell}");
+        if shell == "bash" {
+            assert!(script.contains("scan"), "bash script lacks scan");
+            assert!(script.contains("--fail-on"), "bash script lacks --fail-on");
+        }
+    }
+    let out = rollover(&["completions", "tcsh"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
 }

@@ -9,6 +9,8 @@ good-first issues.
   example `1.2.4`, the one `ldd --version` prints), used only when it is the single
   three-part version-shaped string in the library; otherwise the version stays unknown
   (issue #9).
+- **Shell completions**: `rollover completions <shell>` prints a completion script for
+  bash, zsh, fish, PowerShell or elvish (`clap_complete`; issue #10).
 
 - **crates.io packaging**: the binary package is now called `rollover` (was
   `rollover-cli`; the binary name is unchanged): `cargo build -p rollover`,
